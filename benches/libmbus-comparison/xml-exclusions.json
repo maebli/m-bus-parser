@@ -21,6 +21,7 @@
   "kamstrup_382_005": "Pinned libmbus reverses manufacturer-specific bytes relative to the legacy Rust XML format.",
   "kamstrup_multical_601": "Pinned libmbus reverses manufacturer-specific bytes relative to the legacy Rust XML format.",
   "landis+gyr_ultraheat_t230": "Date century and manufacturer-specific byte order differ.",
+  "manual_frame2": "The second fixed-data counter uses the first counter’s litre unit and represents a stored value. Pinned libmbus emits the historic-unit marker as a unit and reports an actual value.",
   "metrona_ultraheat_xs": "Pinned libmbus reverses manufacturer-specific bytes relative to the legacy Rust XML format.",
   "ram_modularis": "Pinned libmbus reverses manufacturer-specific bytes relative to the legacy Rust XML format.",
   "rel_padpuls2": "Pinned libmbus reverses manufacturer-specific bytes relative to the legacy Rust XML format.",
