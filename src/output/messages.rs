@@ -197,9 +197,8 @@ fn security_transfer_fields(
         return authenticated_application_fields(body, mac_verified);
     }
     if selector == 0x23 && body.len().is_multiple_of(6) && body.len() <= 256 * 6 {
-        let counters:Vec<_> = body.chunks_exact(6).filter_map(|entry| {
-            let [key_id,key_version,a,b,c,d] = entry else {return None};
-            Some(serde_json::json!({"key_id":key_id,"key_version":key_version,"key_counter":u32::from_le_bytes([*a,*b,*c,*d])}))
+        let counters: Vec<_> = body.as_chunks::<6>().0.iter().map(|&[key_id, key_version, a, b, c, d]| {
+            serde_json::json!({"key_id": key_id, "key_version": key_version, "key_counter": u32::from_le_bytes([a, b, c, d])})
         }).collect();
         fields.insert("key_counters".into(), counters.into());
         return (fields, None);
