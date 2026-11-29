@@ -27,6 +27,7 @@ jobs:
       - name: Get changed Rust lines from the pull request
         id: changes
         run: |
+          mkdir -p "$RUNNER_TEMP/mutation-results"
           git diff HEAD^1 HEAD -- '*.rs' > "$RUNNER_TEMP/changes.diff"
           if ! git diff --quiet HEAD^1 HEAD -- 'wasm/*.rs'; then
             package_id=$(cargo pkgid --locked wasm-bindgen)
