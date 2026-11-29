@@ -1,6 +1,10 @@
 //! Corpus benchmarks for the allocation-free parser; see benches/README.md.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[cfg(feature = "std")]
+#[path = "../tests/support/rscada_xml.rs"]
+mod rscada_xml;
+
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
 use m_bus_parser::{mbus_data::MbusData, MbusError, WiredFrame, WirelessFrame};
 use std::{fs, hint::black_box, path::PathBuf, time::Duration};
@@ -110,8 +114,11 @@ fn wired_fixtures() -> Vec<Fixture> {
             // Reference XML supplies an independent expected record count. Byte input
             // and reference files are read once, outside every timed closure.
             let xml = fs::read_to_string(path.with_extension("norm.xml")).unwrap();
+            let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
+            #[cfg(feature = "std")]
+            let xml = rscada_xml::expected_xml(&name, xml);
             Fixture {
-                name: path.file_stem().unwrap().to_str().unwrap().to_owned(),
+                name,
                 bytes: decode_hex(&fs::read_to_string(&path).unwrap()),
                 protocol: Protocol::Wired,
                 expected_records: Some(xml.matches("<DataRecord ").count()),
