@@ -42,10 +42,11 @@ jobs:
 
       - name: Test native mutations on changed lines
         run: >-
-          cargo mutants --workspace --exclude 'wasm/**' --cargo-arg=--workspace --cargo-arg=--locked
+          bash .github/scripts/run-mutations.sh "$RUNNER_TEMP/mutation-results/native"
+          --workspace --exclude 'wasm/**' --cargo-arg=--workspace --cargo-arg=--locked
           --features m-bus-parser/std,m-bus-parser/decryption,m-bus-parser/oms-gen5,m-bus-parser-cli/oms-gen5
           --shard ${{ matrix.shard }}/4
-          --in-diff "$RUNNER_TEMP/changes.diff" --output "$RUNNER_TEMP/mutation-results/native"
+          --in-diff "$RUNNER_TEMP/changes.diff"
 
       - name: Install WebAssembly test runner
         id: wasm_runner
@@ -61,11 +62,11 @@ jobs:
         run: |
           rustup target add wasm32-unknown-unknown
           export GECKODRIVER=geckodriver
-          cargo mutants --workspace --file 'wasm/**' \
+          bash .github/scripts/run-mutations.sh "$RUNNER_TEMP/mutation-results/wasm" --workspace --file 'wasm/**' \
             --cargo-arg=--package=m-bus-parser-wasm-pack --cargo-arg=--package=m-bus-website-wasm \
             --features m-bus-parser-wasm-pack/oms-gen5,m-bus-website-wasm/parser,m-bus-website-wasm/syntax \
             --cargo-arg=--target=wasm32-unknown-unknown --cargo-arg=--locked \
-            --shard ${{ matrix.shard }}/4 --in-diff "$RUNNER_TEMP/changes.diff" --output "$RUNNER_TEMP/mutation-results/wasm"
+            --shard ${{ matrix.shard }}/4 --in-diff "$RUNNER_TEMP/changes.diff"
 
       - name: Upload mutation results
         if: ${{ !cancelled() }}
@@ -73,4 +74,20 @@ jobs:
         with:
           name: mutation-results-${{ matrix.shard }}
           path: ${{ runner.temp }}/mutation-results/
-          if-no-files-found: ignore
+          if-no-files-found: error
+
+  mutation-score:
+    needs: mutants
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: mutation-results-*
+          path: ${{ runner.temp }}/mutation-scores
+      - name: Check the mutation catch rate on changed lines
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 .github/scripts/mutation-score.py "$PR_NUMBER" "$RUNNER_TEMP/mutation-scores"
