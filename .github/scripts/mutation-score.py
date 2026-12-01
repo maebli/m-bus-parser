@@ -5,6 +5,10 @@ from pathlib import Path
 
 
 def results(directory):
+    if (directory / "no-mutations").is_file():
+        return 0, 0
+
+    directory = directory / "mutants.out"
     planned = json.loads((directory / "mutants.json").read_text())
     if not planned:
         return 0, 0
@@ -29,7 +33,7 @@ def main():
         if (root / "wasm").exists():
             targets.append(root / "wasm")
         for target in targets:
-            shard_caught, shard_uncaught = results(target / "mutants.out")
+            shard_caught, shard_uncaught = results(target)
             caught += shard_caught
             uncaught += shard_uncaught
 
