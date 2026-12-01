@@ -14,15 +14,7 @@ on:
       - 'Cargo.lock'
       - '.github/workflows/python.yml'
   pull_request:
-    branches:
-      - main
-    paths:
-      - 'python/**'
-      - 'src/**'
-      - 'crates/**'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.github/workflows/python.yml'
+    branches: [main, 'oms/**']
   workflow_dispatch:
 
 permissions:
