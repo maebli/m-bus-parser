@@ -6,7 +6,6 @@ on:
     tags: ['java-v*']
     paths: ['java/**', 'c/**', 'src/**', 'crates/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/java.yml']
   pull_request:
-    paths: ['java/**', 'c/**', 'src/**', 'crates/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/java.yml']
   workflow_dispatch:
 
 permissions:
