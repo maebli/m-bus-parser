@@ -10,10 +10,11 @@ def results(directory):
         return 0, 0
 
     outcome = json.loads((directory / "outcomes.json").read_text())
-    caught, missed = outcome["caught"], outcome["missed"]
-    if caught + missed + outcome["unviable"] != len(planned):
+    caught = outcome["caught"]
+    uncaught = outcome["missed"] + outcome["timeout"]
+    if caught + uncaught + outcome["unviable"] != len(planned):
         raise ValueError(f"Incomplete mutation results in {directory}")
-    return caught, missed
+    return caught, uncaught
 
 
 def main():
@@ -21,18 +22,18 @@ def main():
     baseline_file = Path(__file__).with_name("mutation-baselines.json")
     baselines = json.loads(baseline_file.read_text())
     minimum = Fraction(baselines.get(pr_number, "1"))
-    caught = missed = 0
+    caught = uncaught = 0
     for shard in range(4):
         root = Path(artifact_root) / f"mutation-results-{shard}"
         targets = [root / "native"]
         if (root / "wasm").exists():
             targets.append(root / "wasm")
         for target in targets:
-            shard_caught, shard_missed = results(target / "mutants.out")
+            shard_caught, shard_uncaught = results(target / "mutants.out")
             caught += shard_caught
-            missed += shard_missed
+            uncaught += shard_uncaught
 
-    viable = caught + missed
+    viable = caught + uncaught
     if viable:
         rate = Fraction(caught, viable)
         print(

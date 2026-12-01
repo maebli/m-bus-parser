@@ -46,7 +46,7 @@ jobs:
           --features m-bus-parser/std,m-bus-parser/decryption,m-bus-parser/oms-gen5
           --shard ${{ matrix.shard }}/4
           --in-diff "$RUNNER_TEMP/changes.diff" --output "$RUNNER_TEMP/mutation-results/native"
-          || test "$?" -eq 2
+          || [[ $? == [23] ]]
 
       - name: Install WebAssembly test runner
         if: steps.changes.outputs.bindgen != ''
@@ -65,7 +65,7 @@ jobs:
             --test-package m-bus-parser-wasm-pack --test-package m-bus-website-wasm \
             --features m-bus-website-wasm/parser,m-bus-website-wasm/syntax \
             --cargo-arg=--target=wasm32-unknown-unknown --cargo-arg=--locked \
-            --shard ${{ matrix.shard }}/4 --in-diff "$RUNNER_TEMP/changes.diff" --output "$RUNNER_TEMP/mutation-results/wasm" || test "$?" -eq 2
+            --shard ${{ matrix.shard }}/4 --in-diff "$RUNNER_TEMP/changes.diff" --output "$RUNNER_TEMP/mutation-results/wasm" || [[ $? == [23] ]]
 
       - name: Upload mutation results
         if: ${{ !cancelled() }}
