@@ -262,8 +262,7 @@ fn render_oms_with_settings(
             }
             None => capture,
         },
-        Err(frame_error) if selected != 0 => return Err(error_to_js(frame_error)),
-        Err(_) => {
+        Err(OutputError::InvalidFrame { .. }) if selected == 0 => {
             let options = RenderOptions {
                 decode: options,
                 ..RenderOptions::default()
@@ -288,6 +287,7 @@ fn render_oms_with_settings(
             )
             .map_err(error_to_js);
         }
+        Err(error) => return Err(error_to_js(error)),
     };
     let mut frames = match decoded {
         FragmentOutput::Multiple(frames) => frames,
