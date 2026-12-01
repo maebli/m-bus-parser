@@ -8,7 +8,7 @@ on:
       - 'cli-v*'
       - 'wasm-v*'
   pull_request:
-    branches: [main]
+    branches: [main, 'oms/**']
   workflow_dispatch:
 
 jobs:
@@ -37,7 +37,7 @@ jobs:
         run: cargo test --verbose -F plaintext-before-extension
       - name: Run workspace and decryption regression tests
         run: |
-          cargo test --locked --workspace --features decryption,oms-gen5
+          cargo test --locked --workspace --features m-bus-parser/std,m-bus-parser/decryption,m-bus-parser/oms-gen5,m-bus-parser-cli/oms-gen5
           cargo test --locked --workspace --features decryption,plaintext-before-extension
       - name: Check manufacturer decoder crate
         run: |

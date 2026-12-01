@@ -2,7 +2,7 @@ name: Browser regressions
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'oms/**']
   push:
     branches: [main]
   workflow_dispatch:
