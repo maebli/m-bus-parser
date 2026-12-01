@@ -6,8 +6,7 @@ on:
     tags: ['c-v*']
     paths: ['c/**', 'src/**', 'crates/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/c.yml']
   pull_request:
-    branches: [main]
-    paths: ['c/**', 'src/**', 'crates/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/c.yml']
+    branches: [main, 'oms/**']
   workflow_dispatch:
 
 permissions:
