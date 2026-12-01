@@ -40,6 +40,7 @@ class BindingsTests(unittest.TestCase):
             [
                 "MbusParserError",
                 "parse",
+                "parse_fragments",
                 "parse_records",
                 "render",
                 "parse_application_layer",
