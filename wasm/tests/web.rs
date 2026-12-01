@@ -241,3 +241,43 @@ fn malformed_application_records_return_typed_errors() {
         Some("application")
     );
 }
+
+#[cfg(feature = "decryption-mode-13")]
+#[wasm_bindgen_test]
+fn oms_report_preserves_incomplete_capture_errors() {
+    let error = m_bus_parser_wasm_pack::m_bus_render_oms_capture(
+        "010268030368",
+        0,
+        "oms-json",
+        false,
+        None,
+        None,
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(
+        Reflect::get(&error, &JsValue::from_str("code"))
+            .unwrap()
+            .as_string()
+            .as_deref(),
+        Some("fragment.invalid")
+    );
+}
+
+#[cfg(feature = "decryption-mode-13")]
+#[wasm_bindgen_test]
+fn oms_report_accepts_bare_records_only_for_the_first_telegram() {
+    let render = |selected| {
+        m_bus_parser_wasm_pack::m_bus_render_oms_capture(
+            "041301000000",
+            selected,
+            "oms-json",
+            false,
+            None,
+            None,
+            None,
+        )
+    };
+    assert!(render(0).is_ok());
+    assert!(render(1).is_err());
+}
