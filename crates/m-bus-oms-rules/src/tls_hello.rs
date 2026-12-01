@@ -83,10 +83,11 @@ impl TlsHello {
                 4 => hello.truncated_hmac = true,
                 10 if client => {
                     let list = vector(&mut extension, true)?;
-                    if !extension.is_empty() || list.len() % 2 != 0 {
+                    let (curves, remainder) = list.as_chunks::<2>();
+                    if !extension.is_empty() || !remainder.is_empty() {
                         return None;
                     }
-                    let contains = |id| list.chunks_exact(2).any(|pair| pair == [0, id]);
+                    let contains = |id| curves.contains(&[0, id]);
                     hello.required_curves = Some(contains(0x17) && contains(0x1a));
                 }
                 11 => {
