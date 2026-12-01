@@ -46,6 +46,7 @@ jobs:
           --features m-bus-parser/std,m-bus-parser/decryption,m-bus-parser/oms-gen5
           --shard ${{ matrix.shard }}/4
           --in-diff "$RUNNER_TEMP/changes.diff" --output "$RUNNER_TEMP/mutation-results/native"
+          || test "$?" -eq 2
 
       - name: Install WebAssembly test runner
         if: steps.changes.outputs.bindgen != ''
@@ -64,7 +65,7 @@ jobs:
             --test-package m-bus-parser-wasm-pack --test-package m-bus-website-wasm \
             --features m-bus-website-wasm/parser,m-bus-website-wasm/syntax \
             --cargo-arg=--target=wasm32-unknown-unknown --cargo-arg=--locked \
-            --shard ${{ matrix.shard }}/4 --in-diff "$RUNNER_TEMP/changes.diff" --output "$RUNNER_TEMP/mutation-results/wasm"
+            --shard ${{ matrix.shard }}/4 --in-diff "$RUNNER_TEMP/changes.diff" --output "$RUNNER_TEMP/mutation-results/wasm" || test "$?" -eq 2
 
       - name: Upload mutation results
         if: ${{ !cancelled() }}
@@ -72,4 +73,20 @@ jobs:
         with:
           name: mutation-results-${{ matrix.shard }}
           path: ${{ runner.temp }}/mutation-results/
-          if-no-files-found: ignore
+          if-no-files-found: error
+
+  mutation-score:
+    needs: mutants
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: mutation-results-*
+          path: ${{ runner.temp }}/mutation-scores
+      - name: Check the mutation catch rate on changed lines
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 .github/scripts/mutation-score.py "$PR_NUMBER" "$RUNNER_TEMP/mutation-scores"
