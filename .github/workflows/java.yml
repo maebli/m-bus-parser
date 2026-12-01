@@ -6,7 +6,6 @@ on:
     tags: ['java-v*']
     paths: ['java/**', 'c/**', 'src/**', 'crates/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/java.yml']
   pull_request:
-    paths: ['java/**', 'c/**', 'src/**', 'crates/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/java.yml']
   workflow_dispatch:
 
 permissions:
@@ -26,6 +25,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
+          cache: maven
+          cache-dependency-path: java/pom.xml
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'

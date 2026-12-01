@@ -76,10 +76,26 @@ impl<'a> TryFrom<&'a [u8]> for MbusData<'a, WirelessFrame<'a>> {
         let mut user_data = None;
         let mut data_records = None;
         let mut application_error = None;
-        // Extract application layer data from wireless frame
-        let wireless_mbus_link_layer::WirelessFrame { data, .. } = &frame;
+        use user_data::extended_link_layer::{EllFormat, ExtendedLinkLayer};
+        let ell_only = match (frame.control_field, frame.data) {
+            (0x47 | 0x00 | 0x10 | 0x20 | 0x30 | 0x01 | 0x11 | 0x21 | 0x31, [0x8c, header @ ..])
+                if header.len() == 2 =>
+            {
+                Some((header, EllFormat::FormatI))
+            }
+            (
+                0x47 | 0x00 | 0x10 | 0x20 | 0x30 | 0x01 | 0x11 | 0x21 | 0x31 | 0x5b | 0x7b,
+                [0x8e, header @ ..],
+            ) if header.len() == 10 => Some((header, EllFormat::FormatIII)),
+            _ => None,
+        };
+        let block = match ell_only {
+            Some((header, format)) => ExtendedLinkLayer::parse(header, format)
+                .map(|(ell, _)| user_data::UserDataBlock::ExtendedLinkLayerOnly(ell)),
+            None => user_data::UserDataBlock::try_from(frame.data),
+        };
 
-        match user_data::UserDataBlock::try_from(*data) {
+        match block {
             Ok(user_data_block) => {
                 match &user_data_block {
                     user_data::UserDataBlock::VariableDataStructureWithLongTplHeader {

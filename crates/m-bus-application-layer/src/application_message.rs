@@ -58,6 +58,7 @@ pub enum ApplicationProtocol {
     LegacyHashProcedure(u8),
     ApplicationError,
     Alarm,
+    SecurityTransfer,
     ClockSet,
     ClockAdjust,
     Format,
@@ -69,6 +70,10 @@ pub enum ApplicationProtocol {
     RequestFormatFrame,
     NetworkLayer,
     NetworkManagement,
+    ApplicationResetOrSelect,
+    SelectedApplication,
+    ImageTransfer,
+    TlsHandshake,
 }
 
 impl ApplicationProtocol {
@@ -85,12 +90,17 @@ impl ApplicationProtocol {
             Self::LegacyHashProcedure(_) => "legacy_hash_procedure",
             Self::ApplicationError => "application_error",
             Self::Alarm => "alarm",
+            Self::SecurityTransfer => "security_information_transfer",
             Self::ClockSet => "clock_set",
             Self::ClockAdjust => "clock_adjust",
             Self::Format => "format",
             Self::Compact => "compact",
             Self::DlmsCosem => "dlms_cosem",
             Self::Sml => "sml",
+            Self::ApplicationResetOrSelect => "application_reset_or_select",
+            Self::SelectedApplication => "selected_application",
+            Self::ImageTransfer => "image_transfer",
+            Self::TlsHandshake => "tls_handshake",
             Self::TransportOnly => "transport_only",
             Self::RequestCompactFrame => "request_compact_frame",
             Self::RequestFormatFrame => "request_format_frame",
@@ -147,9 +157,19 @@ pub enum ApplicationPayload<'a> {
         operation: ClockOperation,
         value: DataType<'a>,
     },
+    SecurityTransfer {
+        block_id: u8,
+        block_control: u8,
+        recipient: u8,
+        data_selector: u8,
+        key_id: u8,
+        key_version: u8,
+        body: &'a [u8],
+    },
     Format(FormatFrame<'a>),
     Compact(CompactFrame<'a>),
     External(&'a [u8]),
+    SecurityTransferBlocks(&'a [u8]),
 }
 
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -159,6 +179,7 @@ pub enum ClockOperation {
     Set,
     Add,
     Subtract,
+    Correct,
 }
 
 impl<'a> ApplicationMessage<'a> {
@@ -189,8 +210,15 @@ impl<'a> ApplicationMessage<'a> {
             C::ApplicationErrorShortTransport => (P::ApplicationError, 4),
             C::ApplicationErrorLongTransport => (P::ApplicationError, 12),
             C::SendAlarmStatus => (P::Alarm, 0),
+            C::OmsApplication {
+                protocol,
+                header_size,
+                ..
+            } => (protocol, usize::from(header_size)),
             C::AlarmShortTransport => (P::Alarm, 4),
             C::AlarmLongTransport => (P::Alarm, 12),
+            C::SecurityTransferCommandLong => (P::SecurityTransfer, 12),
+            C::SecurityTransferResponseShort => (P::SecurityTransfer, 4),
             C::ClockSyncAbsolute => (P::ClockSet, 12),
             C::ClockSyncRelative => (P::ClockAdjust, 12),
             C::ApplicationLayerFormatFrameNoTransport => (P::Format, 0),
@@ -222,7 +250,7 @@ impl<'a> ApplicationMessage<'a> {
             _ => {
                 return Err(ApplicationLayerError::InvalidControlInformation {
                     byte: data.first().copied().unwrap_or(0),
-                })
+                });
             }
         };
         let header_bytes = data
@@ -271,9 +299,9 @@ impl<'a> ApplicationMessage<'a> {
         use ApplicationProtocol as P;
         let requires_verification = self.transport_header.short_header().is_some_and(|header| {
             header.is_encrypted()
-                && !matches!(
+                && matches!(
                     header.configuration_field.security_mode(),
-                    m_bus_core::SecurityMode::AesCcm128
+                    m_bus_core::SecurityMode::AesCbc128IvNonZero
                 )
         });
         let payload = if requires_verification {
@@ -306,12 +334,45 @@ impl<'a> ApplicationMessage<'a> {
                 status: payload.first().copied(),
                 details: payload.get(1..).unwrap_or_default(),
             }),
-            P::ClockSet | P::ClockAdjust => parse_clock(self.protocol, payload),
+            P::SecurityTransfer => parse_sitp(payload),
+            P::ClockSet | P::ClockAdjust => {
+                let payload = payload.strip_prefix(&[0x2F, 0x2F]).unwrap_or(payload);
+                if !cfg!(feature = "oms-gen5") {
+                    require_length(payload, 14)?;
+                }
+                let (operation, value) =
+                    parse_clock(self.protocol, payload, cfg!(feature = "oms-gen5"))?;
+                Ok(V::Clock { operation, value })
+            }
             P::Format => FormatFrame::parse(payload).map(V::Format),
             P::Compact => CompactFrame::parse(payload).map(V::Compact),
             _ => Ok(V::External(payload)),
         }
     }
+}
+
+pub fn parse_sitp(payload: &[u8]) -> Result<ApplicationPayload<'_>, ApplicationLayerError> {
+    let mut blocks = crate::sitp::SitpBlocks::new(payload);
+    let first = blocks
+        .next()
+        .transpose()?
+        .ok_or(ApplicationLayerError::InsufficientData)?;
+    if let Some(second) = blocks.next() {
+        second?;
+        for block in blocks {
+            block?;
+        }
+        return Ok(ApplicationPayload::SecurityTransferBlocks(payload));
+    }
+    Ok(ApplicationPayload::SecurityTransfer {
+        block_id: first.block_id,
+        block_control: first.block_control,
+        recipient: first.recipient,
+        data_selector: first.data_selector,
+        key_id: first.key_id,
+        key_version: first.key_version,
+        body: first.body,
+    })
 }
 
 pub(crate) fn require_length(data: &[u8], expected: usize) -> Result<(), ApplicationLayerError> {
@@ -325,23 +386,35 @@ pub(crate) fn require_length(data: &[u8], expected: usize) -> Result<(), Applica
     }
 }
 
+pub fn parse_sitp_clock(
+    payload: &[u8],
+) -> Result<(ClockOperation, DataType<'_>), ApplicationLayerError> {
+    parse_clock(ApplicationProtocol::ClockSet, payload, false)
+}
+
 fn parse_clock(
     protocol: ApplicationProtocol,
     payload: &[u8],
-) -> Result<ApplicationPayload<'_>, ApplicationLayerError> {
-    let payload = payload.strip_prefix(&[0x2F, 0x2F]).unwrap_or(payload);
-    require_length(payload, 14)?;
+    optional_gateway_fields: bool,
+) -> Result<(ClockOperation, DataType<'_>), ApplicationLayerError> {
     let control = *payload
         .first()
         .ok_or(ApplicationLayerError::InsufficientData)?;
     let operation = match (protocol, control) {
         (ApplicationProtocol::ClockSet, 0) => ClockOperation::Set,
-        (ApplicationProtocol::ClockAdjust, 1) => ClockOperation::Add,
-        (ApplicationProtocol::ClockAdjust, 2) => ClockOperation::Subtract,
+        (ApplicationProtocol::ClockSet | ApplicationProtocol::ClockAdjust, 1) => {
+            ClockOperation::Add
+        }
+        (ApplicationProtocol::ClockSet | ApplicationProtocol::ClockAdjust, 2) => {
+            ClockOperation::Subtract
+        }
+        (ApplicationProtocol::ClockSet | ApplicationProtocol::ClockAdjust, 3) => {
+            ClockOperation::Correct
+        }
         _ => {
             return Err(ApplicationLayerError::InvalidPayload {
                 field: "clock control",
-            })
+            });
         }
     };
     let value_size = if operation == ClockOperation::Set {
@@ -349,13 +422,23 @@ fn parse_clock(
     } else {
         3
     };
-    let reserved = payload
-        .get(1 + value_size..10)
-        .ok_or(ApplicationLayerError::InsufficientData)?;
-    if reserved.iter().any(|byte| *byte != 0) || payload.get(10..) != Some(&[0x2F; 4]) {
-        return Err(ApplicationLayerError::InvalidPayload {
-            field: "clock verification",
-        });
+    let required = 1 + value_size;
+    if optional_gateway_fields {
+        if ![required, 10, required + 4, 14].contains(&payload.len()) {
+            return Err(ApplicationLayerError::InvalidPayload {
+                field: "clock optional fields",
+            });
+        }
+    } else if payload.len() != required {
+        require_length(payload, 14)?;
+        let reserved = payload
+            .get(1 + value_size..10)
+            .ok_or(ApplicationLayerError::InsufficientData)?;
+        if reserved.iter().any(|byte| *byte != 0) || payload.get(10..) != Some(&[0x2F; 4]) {
+            return Err(ApplicationLayerError::InvalidPayload {
+                field: "clock verification",
+            });
+        }
     }
     let coding = if operation == ClockOperation::Set {
         DataFieldCoding::DateTimeTypeI
@@ -376,5 +459,5 @@ fn parse_clock(
         .ok_or(ApplicationLayerError::InvalidPayload {
             field: "clock time",
         })?;
-    Ok(ApplicationPayload::Clock { operation, value })
+    Ok((operation, value))
 }

@@ -44,7 +44,10 @@ pub mod application_message;
 pub mod compact;
 pub mod data_information;
 pub mod data_record;
+#[cfg(feature = "dlms-cosem")]
+pub mod dlms;
 pub mod extended_link_layer;
+pub mod sitp;
 pub mod value_information;
 pub mod variable_user_data;
 
@@ -148,6 +151,10 @@ impl<'a> Iterator for DataRecords<'a> {
 }
 
 impl<'a> DataRecords<'a> {
+    pub const fn consumed_bytes(&self) -> usize {
+        self.offset
+    }
+
     #[must_use]
     pub const fn new(data: &'a [u8], long_tpl_header: Option<&'a LongTplHeader>) -> Self {
         DataRecords {
@@ -263,9 +270,12 @@ impl From<ControlInformation> for Direction {
             ControlInformation::ApplicationLayerFormatFrameShortTransport => Self::MasterToSlave,
             ControlInformation::ApplicationLayerFormatFrameLongTransport => Self::MasterToSlave,
             ControlInformation::ClockSyncAbsolute => Self::MasterToSlave,
-            ControlInformation::ClockSyncRelative => Self::MasterToSlave,
+            ControlInformation::ClockSyncRelative
+            | ControlInformation::SecurityTransferCommandLong => Self::MasterToSlave,
+            ControlInformation::SecurityTransferResponseShort => Self::SlaveToMaster,
             ControlInformation::ApplicationErrorShortTransport => Self::SlaveToMaster,
             ControlInformation::ApplicationErrorLongTransport => Self::SlaveToMaster,
+            ControlInformation::OmsApplication { direction, .. } => direction,
             ControlInformation::AlarmShortTransport => Self::SlaveToMaster,
             ControlInformation::AlarmLongTransport => Self::SlaveToMaster,
             ControlInformation::ApplicationLayerNoTransport => Self::SlaveToMaster,
@@ -316,7 +326,9 @@ pub enum ControlInformation {
     HashProcedure(u8),
     SendErrorStatus,
     SendAlarmStatus,
-    ResponseWithVariableDataStructure { lsb_order: bool },
+    ResponseWithVariableDataStructure {
+        lsb_order: bool,
+    },
     ResponseWithFixedDataStructure,
     // Wireless M-Bus CI values
     DataSentWithShortTransportLayer,
@@ -355,11 +367,48 @@ pub enum ControlInformation {
     ExtendedLinkLayerII,
     ExtendedLinkLayerIII,
     RequestSelectedApplication,
+    SecurityTransferCommandLong,
+    SecurityTransferResponseShort,
+    OmsApplication {
+        protocol: ApplicationProtocol,
+        direction: Direction,
+        header_size: u8,
+    },
 }
 
 impl ControlInformation {
-    const fn from(byte: u8) -> Result<Self, ApplicationLayerError> {
+    fn from(byte: u8) -> Result<Self, ApplicationLayerError> {
+        use ApplicationProtocol as P;
+        use Direction::{MasterToSlave, SlaveToMaster};
+        let oms = |protocol, direction, header_size| {
+            Ok(Self::OmsApplication {
+                protocol,
+                direction,
+                header_size,
+            })
+        };
         match byte {
+            0x53 => oms(P::ApplicationResetOrSelect, MasterToSlave, 12),
+            0x55 => oms(P::RequestSelectedApplication, MasterToSlave, 12),
+            0x56 => oms(P::RequestSelectedApplication, MasterToSlave, 4),
+            0x57 => oms(P::ApplicationResetOrSelect, MasterToSlave, 4),
+            0x5F => oms(P::TlsHandshake, MasterToSlave, 12),
+            0x62 => oms(P::ClockSet, MasterToSlave, 4),
+            0x66 => oms(P::SelectedApplication, SlaveToMaster, 0),
+            0x67 => oms(P::SelectedApplication, SlaveToMaster, 4),
+            0x68 => oms(P::SelectedApplication, SlaveToMaster, 12),
+            0x87 => oms(P::NetworkManagement, SlaveToMaster, 12),
+            0x88 => oms(P::NetworkManagement, SlaveToMaster, 4),
+            0x92 if cfg!(feature = "oms-gen5") => oms(P::NetworkManagement, MasterToSlave, 4),
+            0x93 if cfg!(feature = "oms-gen5") => oms(P::TransportOnly, MasterToSlave, 4),
+            0x9E => oms(P::TlsHandshake, SlaveToMaster, 4),
+            0x9F => oms(P::TlsHandshake, SlaveToMaster, 12),
+            0xC0 => oms(P::ImageTransfer, MasterToSlave, 12),
+            0xC1 => oms(P::ImageTransfer, SlaveToMaster, 4),
+            0xC2 => oms(P::ImageTransfer, SlaveToMaster, 12),
+            0xC5 => oms(P::SecurityTransfer, SlaveToMaster, 12),
+            0xC6 => oms(P::SecurityTransfer, MasterToSlave, 4),
+            0xC7 => oms(P::ImageTransfer, MasterToSlave, 4),
             0x50 => Ok(Self::ResetAtApplicationLevel),
             0x51 => Ok(Self::SendData),
             0x52 => Ok(Self::SelectSlave),
@@ -376,6 +425,8 @@ impl ControlInformation {
             0x6B => Ok(Self::ApplicationLayerFormatFrameLongTransport),
             0x6C => Ok(Self::ClockSyncAbsolute),
             0x6D => Ok(Self::ClockSyncRelative),
+            0xC3 => Ok(Self::SecurityTransferCommandLong),
+            0xC4 => Ok(Self::SecurityTransferResponseShort),
             0x6E => Ok(Self::ApplicationErrorShortTransport),
             0x6F => Ok(Self::ApplicationErrorLongTransport),
             0x70 => Ok(Self::SendErrorStatus),
@@ -453,12 +504,14 @@ pub enum ApplicationResetSubcode {
     Development(u8),
     Selftest(u8),
     Reserved2(u8),
+    Unspecified,
 }
 
 #[cfg(feature = "std")]
 impl fmt::Display for ApplicationResetSubcode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let subcode = match self {
+            Self::Unspecified => "Unspecified",
             Self::All(_) => "All",
             Self::UserData(_) => "User data",
             Self::SimpleBilling(_) => "Simple billing",
@@ -508,7 +561,7 @@ impl ApplicationResetSubcode {
 #[derive(Debug, PartialEq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Counter {
-    count: u32,
+    count: i32,
 }
 
 #[cfg(feature = "std")]
@@ -519,9 +572,15 @@ impl fmt::Display for Counter {
 }
 
 impl Counter {
+    pub const fn value(&self) -> i32 {
+        self.count
+    }
+
     pub fn from_bcd_hex_digits(digits: [u8; 4]) -> Result<Self, ApplicationLayerError> {
         let count = bcd_hex_digits_to_u32(digits)?;
-        Ok(Self { count })
+        Ok(Self {
+            count: count as i32,
+        })
     }
 }
 
@@ -591,6 +650,7 @@ pub enum UserDataBlock<'a> {
         secondary_address: SecondaryAddressMask,
     },
     ApplicationMessage(ApplicationMessage<'a>),
+    ExtendedLinkLayerOnly(ExtendedLinkLayer),
 }
 
 impl<'a> UserDataBlock<'a> {
@@ -599,7 +659,10 @@ impl<'a> UserDataBlock<'a> {
         let authentication = AuthenticationHeader::parse(data)?;
         let mut block = Self::try_from(authentication.transport)?;
         if !block.transport_payload().is_some_and(|(header, _)| {
-            header.configuration_field.security_mode() == m_bus_core::SecurityMode::AesCbc128IvZero
+            matches!(
+                header.configuration_field.security_mode().to_bits(),
+                7 | 10 | 13
+            )
         }) {
             return Err(ApplicationLayerError::InvalidPayload {
                 field: "authenticated security mode",
@@ -622,7 +685,7 @@ impl<'a> UserDataBlock<'a> {
             _ => {
                 return Err(ApplicationLayerError::InvalidPayload {
                     field: "authenticated transport",
-                })
+                });
             }
         }
         Ok(block)
@@ -1012,31 +1075,27 @@ impl ShortTplHeader {
             }
             .decrypt_into(provider, output);
         }
-
         #[cfg(feature = "decryption-mode-5")]
         if context.security_mode == m_bus_core::SecurityMode::AesCbc128IvNonZero {
-            use crate::decryption::DecryptionError;
-
-            // Bits 7-4 of the configuration field give the number of encrypted
-            // 16-byte blocks. Anything after them is sent in plaintext. N = 15
-            // means the whole payload is encrypted (OMS Vol. 2, 7.2.4.3).
-            let encrypted_len = match self.configuration_field.mode_specific_lower() >> 4 {
-                15 => data.len(),
-                blocks => usize::from(blocks) * 16,
+            use crate::decryption::DecryptionError::InvalidDataLength;
+            let blocks = self.configuration_field.mode_specific_lower() >> 4;
+            let encrypted_len = if blocks == 15 {
+                data.len()
+            } else {
+                usize::from(blocks) * 16
             };
-            let (encrypted, plaintext) = data
+            if encrypted_len % 16 != 0 {
+                return Err(InvalidDataLength);
+            }
+            let (ciphertext, plaintext) = data
                 .split_at_checked(encrypted_len)
-                .ok_or(DecryptionError::InvalidDataLength)?;
-            let decrypted_len =
-                EncryptedPayload::new(encrypted, context).decrypt_into(provider, output)?;
-            let len = decrypted_len + plaintext.len();
-            output
-                .get_mut(decrypted_len..len)
-                .ok_or(DecryptionError::InvalidDataLength)?
-                .copy_from_slice(plaintext);
-            return Ok(len);
+                .ok_or(InvalidDataLength)?;
+            let target = output.get_mut(..data.len()).ok_or(InvalidDataLength)?;
+            let (encrypted_target, plaintext_target) = target.split_at_mut(encrypted_len);
+            EncryptedPayload::new(ciphertext, context).decrypt_into(provider, encrypted_target)?;
+            plaintext_target.copy_from_slice(plaintext);
+            return Ok(data.len());
         }
-
         EncryptedPayload::new(data, context).decrypt_into(provider, output)
     }
 }
@@ -1054,13 +1113,20 @@ impl<'a> TryFrom<&'a [u8]> for UserDataBlock<'a> {
         let control_information_byte = *data
             .first()
             .ok_or(ApplicationLayerError::InsufficientData)?;
-        let control_information = ControlInformation::from(control_information_byte)?;
+        let control_information =
+            if matches!(control_information_byte, 0x92 | 0x93) && data.len() < 5 {
+                ControlInformation::HashProcedure(control_information_byte - 0x90)
+            } else {
+                ControlInformation::from(control_information_byte)?
+            };
 
         match control_information {
             ControlInformation::ResetAtApplicationLevel => {
-                let subcode = ApplicationResetSubcode::from(
-                    *data.get(1).ok_or(ApplicationLayerError::InsufficientData)?,
-                );
+                let subcode = match data.get(1) {
+                    Some(&value) => ApplicationResetSubcode::from(value),
+                    None if cfg!(feature = "oms-gen2") => ApplicationResetSubcode::Unspecified,
+                    None => return Err(ApplicationLayerError::InsufficientData),
+                };
                 Ok(UserDataBlock::ResetAtApplicationLevel { subcode })
             }
             ControlInformation::SelectSlave => {
@@ -1138,35 +1204,42 @@ impl<'a> TryFrom<&'a [u8]> for UserDataBlock<'a> {
                 })
             }
             ControlInformation::ResponseWithFixedDataStructure => {
-                let mut iter = data.iter().skip(1);
-                let identification_number = IdentificationNumber::from_bcd_hex_digits([
-                    *iter.next().ok_or(ApplicationLayerError::InsufficientData)?,
-                    *iter.next().ok_or(ApplicationLayerError::InsufficientData)?,
-                    *iter.next().ok_or(ApplicationLayerError::InsufficientData)?,
-                    *iter.next().ok_or(ApplicationLayerError::InsufficientData)?,
-                ])?;
-
-                let access_number = *iter.next().ok_or(ApplicationLayerError::InsufficientData)?;
-
-                let status = StatusField::from_bits_truncate(
-                    *iter.next().ok_or(ApplicationLayerError::InsufficientData)?,
-                );
-                let device_type_and_unit = u16::from_be_bytes([
-                    *iter.next().ok_or(ApplicationLayerError::InsufficientData)?,
-                    *iter.next().ok_or(ApplicationLayerError::InsufficientData)?,
-                ]);
-                let counter1 = Counter::from_bcd_hex_digits([
-                    *iter.next().ok_or(ApplicationLayerError::InsufficientData)?,
-                    *iter.next().ok_or(ApplicationLayerError::InsufficientData)?,
-                    *iter.next().ok_or(ApplicationLayerError::InsufficientData)?,
-                    *iter.next().ok_or(ApplicationLayerError::InsufficientData)?,
-                ])?;
-                let counter2 = Counter::from_bcd_hex_digits([
-                    *iter.next().ok_or(ApplicationLayerError::InsufficientData)?,
-                    *iter.next().ok_or(ApplicationLayerError::InsufficientData)?,
-                    *iter.next().ok_or(ApplicationLayerError::InsufficientData)?,
-                    *iter.next().ok_or(ApplicationLayerError::InsufficientData)?,
-                ])?;
+                let body = data
+                    .get(1..17)
+                    .ok_or(ApplicationLayerError::InsufficientData)?;
+                if data.len() != 17 {
+                    return Err(ApplicationLayerError::InvalidDataLength {
+                        expected: 17,
+                        actual: data.len(),
+                    });
+                }
+                let ([id, [access_number, status, unit1, unit2], first, second], _) =
+                    body.as_chunks::<4>()
+                else {
+                    return Err(ApplicationLayerError::InsufficientData);
+                };
+                let order = |mut bytes: [u8; 4]| {
+                    if control_information_byte == 0x77 {
+                        bytes.reverse();
+                    }
+                    bytes
+                };
+                let identification_number = IdentificationNumber::from_bcd_hex_digits(order(*id))?;
+                let access_number = *access_number;
+                let status = StatusField::from_bits_truncate(*status);
+                let device_type_and_unit = u16::from_be_bytes([*unit1, *unit2]);
+                let counter = |bytes| {
+                    let digits = order(bytes);
+                    if status.contains(StatusField::COUNTER_BINARY_SIGNED) {
+                        Ok(Counter {
+                            count: i32::from_le_bytes(digits),
+                        })
+                    } else {
+                        Counter::from_bcd_hex_digits(digits)
+                    }
+                };
+                let counter1 = counter(*first)?;
+                let counter2 = counter(*second)?;
                 Ok(UserDataBlock::FixedDataStructure {
                     identification_number,
                     access_number,
@@ -1243,10 +1316,13 @@ impl<'a> TryFrom<&'a [u8]> for UserDataBlock<'a> {
             | ControlInformation::ApplicationLayerFormatFrameNoTransport
             | ControlInformation::ApplicationLayerFormatFrameShortTransport
             | ControlInformation::ApplicationLayerFormatFrameLongTransport
+            | ControlInformation::SecurityTransferCommandLong
+            | ControlInformation::SecurityTransferResponseShort
             | ControlInformation::ClockSyncAbsolute
             | ControlInformation::ClockSyncRelative
             | ControlInformation::ApplicationErrorShortTransport
             | ControlInformation::ApplicationErrorLongTransport
+            | ControlInformation::OmsApplication { .. }
             | ControlInformation::AlarmShortTransport
             | ControlInformation::AlarmLongTransport
             | ControlInformation::ApplicationLayerCompactFrameNoTransport

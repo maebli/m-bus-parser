@@ -1,8 +1,21 @@
+#[cfg(any(feature = "decryption-mode-7", feature = "decryption-mode-13"))]
+mod afl;
+#[cfg(any(feature = "decryption-mode-7", feature = "decryption-mode-13"))]
+pub use afl::verify_afl_cmac;
+
 #[cfg(feature = "decryption-mode-13")]
 pub mod mode13;
 
 use crate::{DeviceType, ManufacturerCode, SecurityMode};
 
+#[cfg(feature = "decryption-mode-10")]
+mod asp20;
+#[cfg(feature = "decryption-mode-10")]
+pub use asp20::decrypt_asp20;
+#[cfg(feature = "decryption-mode-10")]
+mod lpwan;
+#[cfg(feature = "decryption-mode-10")]
+pub use lpwan::LpwanMacSecurity;
 #[cfg(feature = "decryption-mode-10")]
 mod mode10;
 #[cfg(feature = "decryption-mode-10")]
@@ -42,6 +55,44 @@ pub enum DecryptionError {
     InvalidDataLength,
     NotEncrypted,
     UnknownEncryptionState,
+}
+
+#[cfg(feature = "decryption-mode-7")]
+pub fn verify_sitp_cmac(body: &[u8], application_key: &[u8; 16]) -> Result<(), DecryptionError> {
+    use aes::cipher::KeyInit;
+    use cmac::{Cmac, Mac};
+
+    let (authenticated_data, tag) = body
+        .split_last_chunk::<8>()
+        .ok_or(DecryptionError::InvalidDataLength)?;
+    if authenticated_data.len() < 10 {
+        return Err(DecryptionError::InvalidDataLength);
+    }
+    let mut mac = Cmac::<aes::Aes128>::new_from_slice(application_key)
+        .map_err(|_| DecryptionError::InvalidKeyLength)?;
+    mac.update(authenticated_data);
+    mac.verify_truncated_left(tag)
+        .map_err(|_| DecryptionError::AuthenticationFailed)
+}
+
+#[cfg(feature = "decryption-mode-7")]
+pub fn verify_firmware_cmac(image: &[u8], tag: &[u8; 16], key: &[u8; 16]) -> bool {
+    verify_firmware_blocks(core::iter::once(image), tag, key)
+}
+
+#[cfg(feature = "decryption-mode-7")]
+pub fn verify_firmware_blocks<'a>(
+    blocks: impl IntoIterator<Item = &'a [u8]>,
+    tag: &[u8; 16],
+    key: &[u8; 16],
+) -> bool {
+    use aes::cipher::KeyInit;
+    use cmac::{Cmac, Mac};
+    let mut cmac = Cmac::<aes::Aes128>::new(key.into());
+    for bytes in blocks {
+        cmac.update(bytes);
+    }
+    cmac.verify_slice(tag).is_ok()
 }
 
 impl core::fmt::Display for DecryptionError {
@@ -155,7 +206,8 @@ impl<'a> EncryptedPayload<'a> {
 #[cfg(any(
     feature = "decryption-mode-5",
     feature = "decryption-mode-7",
-    feature = "decryption-mode-10"
+    feature = "decryption-mode-10",
+    feature = "decryption-mode-13"
 ))]
 fn decimal_to_bcd(mut value: u32) -> [u8; 4] {
     let mut bcd = [0u8; 4];

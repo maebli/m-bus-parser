@@ -176,7 +176,7 @@ fn mermaid_restores_semantic_color_and_grouping() {
 
 #[test]
 fn typed_errors_have_stable_codes_and_offsets() {
-    let error = decode_hex("68,3D", &DecodeOptions::default()).unwrap_err();
+    let error = decode_hex("68,3Z", &DecodeOptions::default()).unwrap_err();
     assert_eq!(error.code(), "input.invalid_hex");
     assert_eq!(error.layer(), "input");
     assert!(error.byte_offset().is_some());
@@ -217,4 +217,17 @@ fn unrecognized_gwf_payloads_keep_the_raw_tail() {
         assert!(record.manufacturer_fields.is_empty());
         assert_eq!(record.data_hex.replace(' ', ""), tail);
     }
+}
+
+#[test]
+fn a_single_wired_packet_decodes_like_a_standalone_frame() {
+    let packet = m_bus_parser::decode_hex_bytes(WIRED_FRAME).unwrap();
+    let options = DecodeOptions::default();
+    let capture = m_bus_parser::decode_fragment_frames(&[&packet], &options).unwrap();
+    let frame = m_bus_parser::decode_bytes(&packet, &options).unwrap();
+    assert_eq!(
+        serde_json::to_value(capture).unwrap(),
+        serde_json::to_value(frame).unwrap()
+    );
+    assert!(m_bus_parser::decode_fragment_frames(&[], &options).is_err());
 }

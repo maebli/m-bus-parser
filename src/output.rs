@@ -7,7 +7,13 @@
 use core::str::FromStr;
 use std::fmt;
 
-use m_bus_core::SecurityMode;
+use m_bus_core::{ConfigurationField, Function, SecurityMode};
+use m_bus_oms_rules::telegram::{self, Link, RecordAvailability, TelegramReport as OmsReport};
+pub use m_bus_oms_rules::OmsSecurityModeCheck;
+use m_bus_oms_rules::{
+    layers::LayerFields,
+    readings::{Reading, RecordProtection},
+};
 use serde::Serialize;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use wired_mbus_link_layer as wired;
@@ -21,7 +27,25 @@ use crate::user_data::data_information::{
 use crate::user_data::value_information::{Unit, UnitName, ValueLabel};
 
 mod application;
+#[cfg(feature = "dlms-cosem")]
+mod dlms;
+mod firmware;
+#[cfg(feature = "decryption-mode-7")]
+pub use firmware::verify_captured_firmware;
+mod fragments;
+mod key_wrap;
+mod lpwan;
 mod messages;
+mod oms;
+mod validation;
+pub use oms::{
+    render_oms_capture, render_oms_capture_with_options, render_oms_reports, OmsCaptureOptions,
+    OmsFormat, OmsNationalProfile, OmsRadioMode, Taf7Parameters,
+};
+mod profile;
+#[cfg(feature = "sml")]
+mod sml;
+pub use fragments::{decode_fragment_frames, decode_fragments, FragmentOutput};
 pub(crate) mod profiles;
 mod table_style;
 use table_style::{Cell, TableStyle};
@@ -32,14 +56,22 @@ mod tls_session;
 #[cfg(feature = "decryption-mode-13")]
 use m_bus_core::decryption::mode13::TlsSession;
 #[cfg(feature = "decryption-mode-13")]
-pub use tls::{decode_hex_with_tls_session, render_hex_with_tls_session};
+pub use tls::{
+    decode_capture_hex_with_tls_session, decode_hex_with_tls_session,
+    render_capture_hex_with_tls_session, render_hex_with_tls_session,
+};
 #[cfg(feature = "decryption-mode-13")]
 pub use tls_session::ImportedTlsSession;
 #[cfg(not(feature = "decryption-mode-13"))]
 struct TlsSession<'a>(core::marker::PhantomData<&'a ()>);
-pub use application::render_application_hex;
+#[cfg(feature = "decryption-mode-7")]
+pub use application::render_application_oms_with_application_key;
+pub use application::{render_application_hex, render_application_oms};
 #[cfg(feature = "decryption-mode-13")]
-pub use application::render_application_hex_with_tls_session;
+pub use application::{
+    render_application_hex_with_tls_session, render_application_oms_with_evidence,
+    render_application_oms_with_keys, render_application_oms_with_tls_session,
+};
 use messages::application_output;
 
 const SCHEMA_VERSION: u8 = 3;
@@ -51,6 +83,7 @@ const MINIMUM_TABLE_WIDTH: usize = 32;
 #[non_exhaustive]
 pub enum OutputFormat {
     Table,
+    Oms(OmsFormat),
     TableAnsi,
     TableHtml,
     Json,
@@ -69,6 +102,7 @@ impl OutputFormat {
             Self::Table => "table",
             Self::TableAnsi => "table-ansi",
             Self::TableHtml => "table-html",
+            Self::Oms(format) => format.as_str(),
             Self::Json => "json",
             Self::Yaml => "yaml",
             Self::Csv => "csv",
@@ -94,6 +128,10 @@ impl FromStr for OutputFormat {
             "table" | "table_format" => Ok(Self::Table),
             "table-ansi" => Ok(Self::TableAnsi),
             "table-html" => Ok(Self::TableHtml),
+            "validation-json" => Ok(Self::Oms(OmsFormat::ValidationJson)),
+            "oms-json" => Ok(Self::Oms(OmsFormat::Json)),
+            "oms-xml" => Ok(Self::Oms(OmsFormat::Xml)),
+            "oms-csv" => Ok(Self::Oms(OmsFormat::Csv)),
             "json" => Ok(Self::Json),
             "yaml" | "yml" => Ok(Self::Yaml),
             "csv" => Ok(Self::Csv),
@@ -239,20 +277,239 @@ impl std::error::Error for OutputError {}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DecodedOutput {
+    #[serde(skip)]
+    pub protocol_data: Option<Box<ProtocolData>>,
     pub schema_version: u8,
     pub decode_state: String,
     pub protocol: String,
     pub frame: FrameOutput,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lpwan: Option<m_bus_oms_rules::lpwan::LpwanHeader>,
     pub meter: MeterOutput,
     pub transport: TransportOutput,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub application: Option<ApplicationOutput>,
     pub security: SecurityOutput,
+    pub record_availability: RecordAvailability,
     pub records: Vec<RecordOutput>,
     pub raw: RawOutput,
     pub diagnostics: Vec<Diagnostic>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enrichment: Option<EnrichmentOutput>,
+}
+
+impl DecodedOutput {
+    pub fn assess_oms_5_0_1(&self) -> OmsReport {
+        self.assess_oms_with_options(OmsCaptureOptions::default())
+    }
+
+    pub fn assess_oms_with_options(&self, options: OmsCaptureOptions) -> OmsReport {
+        self.assess_oms_with_history(&mut Default::default(), options)
+    }
+
+    fn assess_oms_with_history(
+        &self,
+        history: &mut m_bus_oms_rules::sequence::AccessHistory,
+        options: OmsCaptureOptions,
+    ) -> OmsReport {
+        let frame = &self.frame;
+        let transport = &self.transport;
+        let control = frame
+            .control_field
+            .as_deref()
+            .and_then(|raw| u8::from_str_radix(raw, 16).ok());
+        let link = match (frame.kind.as_str(), control) {
+            ("wireless" | "lpwan", Some(control)) => Link::Wireless(control),
+            ("short" | "control" | "long", Some(control)) => {
+                Function::try_from(control).map_or(Link::Unavailable, Link::Wired)
+            }
+            _ => Link::Unavailable,
+        };
+        let configuration = transport
+            .configuration
+            .as_ref()
+            .and_then(|field| u16::from_str_radix(&field.raw, 16).ok())
+            .map(ConfigurationField::from);
+        let fields = LayerFields {
+            application_protocol: oms::application_protocol(self),
+            device_type: self
+                .meter
+                .identity
+                .as_ref()
+                .and_then(|id| id.device_type_code),
+            wireless_sender_type: self
+                .meter
+                .identity
+                .iter()
+                .chain(&self.meter.alternate_identities)
+                .find(|id| id.source == "link.wireless")
+                .and_then(|id| id.device_type_code),
+            wireless_receiver_type: transport
+                .ell
+                .as_ref()
+                .and_then(|header| header.receiver_address.as_deref())
+                .and_then(|address| address.get(10..12))
+                .and_then(|code| u8::from_str_radix(code, 16).ok()),
+            has_application_data: if !self.records.is_empty() {
+                Some(true)
+            } else if let Some(application) = &self.application {
+                Some(!application.payload_hex.is_empty())
+            } else if matches!(self.record_availability, RecordAvailability::Complete)
+                || (transport.header_kind.as_deref() == Some("ell")
+                    && transport.application_ci.is_none()
+                    && self.decode_state == "complete")
+            {
+                Some(false)
+            } else {
+                None
+            },
+            command_target_type: self
+                .meter
+                .identity
+                .as_ref()
+                .filter(|id| id.source == "tpl.long")
+                .and_then(|id| id.device_type_code),
+            mac_verified: self.security.decryption_state == "decrypted_authenticated",
+            verification_prefix: self.security.decrypted_payload_hex.as_deref().map(|plain| {
+                match self.security.mode_code {
+                    Some(7)
+                        if configuration.is_some_and(|cf| cf.mode_specific_lower() >> 4 != 0) =>
+                    {
+                        self.security.decryption_state == "decrypted_authenticated"
+                    }
+                    _ => plain.starts_with("2F2F"),
+                }
+            }),
+            tpl_present: match transport.header_kind.as_deref() {
+                Some("long_tpl" | "short_tpl") => Some(true),
+                Some(_) => Some(false),
+                None if matches!(frame.kind.as_str(), "short" | "single_character") => Some(false),
+                _ => None,
+            },
+            short_tpl: transport.header_kind.as_deref() == Some("short_tpl"),
+            outer_ci: transport.outer_ci,
+            application_ci: transport.application_ci,
+            configuration_extension: transport.configuration_extension,
+            communication_control: transport
+                .ell
+                .as_ref()
+                .and_then(|ell| u8::from_str_radix(&ell.communication_control, 16).ok()),
+            radio_mode: options.radio_mode,
+            ell_encryption_mode: transport
+                .ell
+                .as_ref()
+                .and_then(|ell| ell.session_number.as_ref()?.get(6..8))
+                .and_then(|byte| u8::from_str_radix(byte, 16).ok())
+                .map(|byte| byte >> 5),
+            security_counter: self.security.message_counter,
+            lpwan_sync: self.lpwan.as_ref().and_then(|mac| {
+                mac.llc
+                    .as_ref()
+                    .map(|llc| !mac.downlink() && llc.flags & 0x40 != 0)
+            }),
+            transport_body_length: transport.body_length,
+            tls: self.security.tls.as_ref().map(|tls| {
+                let has = |name| tls.records.iter().any(|r| r.content_type == name);
+                m_bus_oms_rules::layers::TlsFields {
+                    cmac_verified: tls.cmac_verified,
+                    channel_request: tls.protocol == "channel_request",
+                    handshake_or_alert: has("handshake")
+                        || has("change_cipher_spec")
+                        || has("alert"),
+                    application: has("application_data"),
+                    alert: has("alert"),
+                    clear_alert: tls
+                        .records
+                        .iter()
+                        .any(|r| r.content_type == "alert" && r.length == 2),
+                    hello: tls.records.iter().find_map(|r| r.hello),
+                }
+            }),
+            authentication_type: transport.authentication_type,
+            message_length: transport.afl_message_length,
+            layers_decoded: transport.header_kind.is_some() || frame.kind == "short",
+            reassembled: frame.kind == "reassembled",
+        };
+        let readings = self.records.iter().map(|record| {
+            Some(Reading {
+                protection: record.transport_protection,
+                header: decode_hex_bytes(&record.header_hex).ok()?,
+                data: if record.data_hex.is_empty() {
+                    Vec::new()
+                } else {
+                    decode_hex_bytes(&record.data_hex).ok()?
+                },
+                profile_time: matches!(record.value.kind.as_str(), "time_offset" | "timestamp")
+                    .then_some(record.value.value.is_some()),
+                tariff: record.tariff,
+                storage: record.storage_number,
+                subunit: record.subunit,
+            })
+        });
+        let mut report = telegram::assess_telegram_with_taf7(
+            link,
+            configuration,
+            fields,
+            self.record_availability,
+            readings,
+            options.taf7,
+        );
+        if let Some(profile) = options.national_profile {
+            let clock = self
+                .application
+                .as_ref()
+                .is_some_and(|a| matches!(a.protocol.as_str(), "clock_set" | "clock_adjust"));
+            profile.check(
+                link,
+                self.lpwan.is_some(),
+                fields,
+                configuration,
+                clock,
+                &mut report,
+            );
+        }
+        if let Some(manufacturer) = self
+            .meter
+            .identity
+            .as_ref()
+            .and_then(|id| id.manufacturer_code.as_deref())
+        {
+            report.push(m_bus_oms_rules::address::manufacturer_allocation(
+                manufacturer,
+            ));
+        }
+        if let Some(addressed) = fragments::wireless_destination(&self.raw.fragment_frames_hex) {
+            report.push(m_bus_oms_rules::telegram::fragment_destination(addressed));
+        }
+        firmware::assess(self, &mut report);
+        oms::check_current_din(self, &mut report);
+        if let Some(wired) = oms::wired_observation(self) {
+            wired.check(
+                transport.outer_ci.is_some(),
+                transport.header_kind.as_deref() == Some("long_tpl"),
+                self.security.mode_code.is_some_and(|mode| mode != 0),
+                &mut report,
+            );
+        }
+        if let Some((command, blocks)) = oms::sitp_blocks(self) {
+            m_bus_oms_rules::sitp::assess(&blocks, command, &mut report);
+            oms::check_sitp_clocks(self, &mut report);
+        }
+        if let Some(mac) = &self.lpwan {
+            mac.check(
+                mac.upper_layer_octets != 0,
+                transport.header_kind.as_deref() == Some("short_tpl"),
+                transport.header_kind.as_deref() == Some("long_tpl"),
+                &mut report,
+            );
+        }
+        if let Some(access) = oms::access_observation(self, link, configuration) {
+            if let Some(finding) = history.observe(access, options.consecutive) {
+                report.push(finding);
+            }
+        }
+        report
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -325,6 +582,20 @@ pub struct EllOutput {
 #[derive(Debug, Clone, Serialize)]
 pub struct TransportOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub outer_ci: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub application_ci: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub configuration_extension: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body_length: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub afl_key_information: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authentication_type: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub afl_message_length: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub header_kind: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub secondary_address_mask: Option<String>,
@@ -347,14 +618,24 @@ pub struct ApplicationOutput {
     pub decoded: Option<serde_json::Value>,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct ProtocolData {
+    pub evidence: m_bus_oms_rules::telegram::ApplicationProtocolEvidence,
+    #[cfg(feature = "sml")]
+    block_data: Vec<u8>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct TlsRecordOutput {
+    #[serde(skip)]
+    pub hello: Option<m_bus_oms_rules::tls_hello::TlsHello>,
     pub content_type: String,
     pub length: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TlsOutput {
+    pub cmac_verified: bool,
     pub protocol: String,
     pub records: Vec<TlsRecordOutput>,
 }
@@ -371,6 +652,8 @@ pub struct SecurityOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key_id: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub key_version: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub message_counter: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tls: Option<TlsOutput>,
@@ -382,6 +665,8 @@ pub struct SecurityOutput {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RecordOutput {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transport_protection: Option<RecordProtection>,
     pub index: usize,
     pub function: String,
     pub storage_number: u64,
@@ -424,6 +709,8 @@ pub struct ValueOutput {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RawOutput {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fragment_frames_hex: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input: Option<String>,
     pub original_frame_hex: String,
@@ -482,15 +769,55 @@ impl SecurityContext {
 
 /// Decode a human-readable hexadecimal frame.
 pub fn decode_hex(input: &str, options: &DecodeOptions) -> Result<DecodedOutput, OutputError> {
+    decode_capture_hex(input, options)?.single()
+}
+
+pub fn decode_capture_hex(
+    input: &str,
+    options: &DecodeOptions,
+) -> Result<FragmentOutput, OutputError> {
+    if let Some(packets) = fragments::text_packets(input)? {
+        let frames = packets.iter().map(Vec::as_slice).collect::<Vec<_>>();
+        return decode_fragment_frames(&frames, options);
+    }
     let bytes = decode_hex_bytes(input)?;
-    let mut decoded = decode_bytes(&bytes, options)?;
-    decoded.raw.input = Some(input.to_string());
+    let mut decoded = decode_capture_bytes(&bytes, options)?;
+    if let FragmentOutput::Single(frame) = &mut decoded {
+        frame.raw.input = Some(input.to_string());
+    }
     Ok(decoded)
 }
 
-/// Decode an already materialized frame.
+pub fn decode_capture_bytes(
+    data: &[u8],
+    options: &DecodeOptions,
+) -> Result<FragmentOutput, OutputError> {
+    match fragments::detect_bytes(data, options)? {
+        Some(decoded) => Ok(decoded),
+        None => decode_bytes_with_session(data, options, None)
+            .map(|frame| FragmentOutput::Single(Box::new(frame))),
+    }
+}
+
 pub fn decode_bytes(data: &[u8], options: &DecodeOptions) -> Result<DecodedOutput, OutputError> {
-    decode_bytes_with_session(data, options, None)
+    decode_capture_bytes(data, options)?.single()
+}
+
+#[cfg(feature = "decryption-mode-7")]
+pub fn decode_bytes_with_application_key(
+    data: &[u8],
+    options: &DecodeOptions,
+    application_key: &[u8; 16],
+) -> Result<DecodedOutput, OutputError> {
+    let mut frame = decode_bytes(data, options)?;
+    if frame.verify_application_key(application_key)? {
+        Ok(frame)
+    } else {
+        Err(OutputError::Decryption {
+            code: "security.application_mac_unavailable",
+            message: "No supported application security container is available.".into(),
+        })
+    }
 }
 
 fn decode_bytes_with_session(
@@ -500,6 +827,15 @@ fn decode_bytes_with_session(
 ) -> Result<DecodedOutput, OutputError> {
     if data.is_empty() {
         return Err(OutputError::EmptyInput);
+    }
+
+    if m_bus_oms_rules::lpwan::has_mac_crc(data) {
+        return lpwan::decode(data, options, session);
+    }
+    if let Some(frame) = fragments::singleton_payload(data)? {
+        let mut decoded = decode_bytes_with_session(frame, options, session)?;
+        decoded.raw.fragment_frames_hex.push(hex_string(data));
+        return Ok(decoded);
     }
 
     let wired_error = match MbusData::<wired::WiredFrame>::try_from(data) {
@@ -577,7 +913,7 @@ pub fn decode_data_records(data: &[u8]) -> Result<Vec<RecordOutput>, OutputError
         return Err(OutputError::EmptyInput);
     }
     let records = user_data::DataRecords::from(data);
-    let (output, error) = collect_records(Some(&records), None);
+    let (output, error) = collect_records(Some(&records), None, None);
     if let Some((offset, message)) = error {
         return Err(OutputError::Rendering {
             code: "application.records_invalid",
@@ -599,6 +935,14 @@ pub fn render_hex(
     format: OutputFormat,
     options: &RenderOptions,
 ) -> Result<String, OutputError> {
+    if let Some(packets) = fragments::text_packets(input)? {
+        let frames = packets.iter().map(Vec::as_slice).collect::<Vec<_>>();
+        return render_capture(
+            decode_fragment_frames(&frames, &options.decode)?,
+            format,
+            options,
+        );
+    }
     let bytes = decode_hex_bytes(input)?;
     render_bytes(&bytes, format, options)
 }
@@ -609,9 +953,13 @@ pub fn render_bytes(
     format: OutputFormat,
     options: &RenderOptions,
 ) -> Result<String, OutputError> {
+    if let Some(capture) = fragments::detect_bytes(data, &options.decode)? {
+        return render_capture(capture, format, options);
+    }
+    let frame = fragments::singleton_payload(data)?.unwrap_or(data);
     match format {
         OutputFormat::Xml => {
-            crate::rscada_xml::render_from_bytes(data, options.decode.key.as_ref()).map_err(
+            crate::rscada_xml::render_from_bytes(frame, options.decode.key.as_ref()).map_err(
                 |message| OutputError::Rendering {
                     code: "xml.unsupported",
                     message,
@@ -619,18 +967,97 @@ pub fn render_bytes(
             )
         }
         OutputFormat::Annotated => {
-            crate::mbus_data::render_annotated_bytes(data, options.decode.key.as_ref())
+            crate::mbus_data::render_annotated_bytes(frame, options.decode.key.as_ref())
         }
         OutputFormat::AnnotatedText => {
-            crate::annotate::annotate_and_render(data).map_err(|error| OutputError::Rendering {
+            crate::annotate::annotate_and_render(frame).map_err(|error| OutputError::Rendering {
                 code: "annotation.failed",
                 message: error.to_string(),
             })
         }
         _ => {
-            let decoded = decode_bytes(data, &options.decode)?;
+            let decoded = decode_bytes_with_session(data, &options.decode, None)?;
             render_decoded(&decoded, format, options)
         }
+    }
+}
+
+fn render_capture(
+    capture: FragmentOutput,
+    format: OutputFormat,
+    options: &RenderOptions,
+) -> Result<String, OutputError> {
+    let frames = match &capture {
+        FragmentOutput::Single(frame) => std::slice::from_ref(frame.as_ref()),
+        FragmentOutput::Multiple(frames) => frames.as_slice(),
+    };
+    match format {
+        OutputFormat::Oms(format) => return render_oms_reports(frames, format),
+        OutputFormat::Json => {
+            return serde_json::to_string_pretty(&capture).map_err(|e| OutputError::Serialization {
+                format: "json",
+                message: e.to_string(),
+            })
+        }
+        OutputFormat::Yaml => {
+            return serde_norway::to_string(&capture).map_err(|e| OutputError::Serialization {
+                format: "yaml",
+                message: e.to_string(),
+            })
+        }
+        _ => {}
+    }
+    let mut parts = Vec::new();
+    for frame in frames {
+        let part = match format {
+            OutputFormat::Xml | OutputFormat::Annotated | OutputFormat::AnnotatedText => {
+                if frame.frame.kind == "reassembled" {
+                    return Err(OutputError::Rendering {
+                        code: "render.unsupported",
+                        message: "Select JSON or table for a reassembled AFL message".into(),
+                    });
+                }
+                render_bytes(
+                    &decode_hex_bytes(&frame.raw.original_frame_hex)?,
+                    format,
+                    options,
+                )?
+            }
+            _ => render_decoded(frame, format, options)?,
+        };
+        parts.push(part);
+    }
+    if parts.len() == 1 {
+        return Ok(parts.pop().unwrap_or_default());
+    }
+    match format {
+        OutputFormat::Csv => {
+            for part in parts.iter_mut().skip(1) {
+                if let Some(end) = part.find('\n') {
+                    part.drain(..=end);
+                }
+            }
+            Ok(parts.concat())
+        }
+        OutputFormat::Xml => {
+            let documents = parts
+                .iter()
+                .map(|part| {
+                    part.split_once("?>")
+                        .map_or(part.as_str(), |(_, body)| body.trim_start())
+                })
+                .collect::<Vec<_>>();
+            Ok(format!(
+                "<MBusFrames>\n{}\n</MBusFrames>",
+                documents.join("\n")
+            ))
+        }
+        OutputFormat::Annotated => Ok(format!("[{}]", parts.join(",\n"))),
+        OutputFormat::Mermaid => Err(OutputError::Rendering {
+            code: "render.unsupported",
+            message: "Select one frame to render a Mermaid diagram".into(),
+        }),
+        _ => Ok(parts.join("\n")),
     }
 }
 
@@ -640,6 +1067,7 @@ fn render_decoded(
     options: &RenderOptions,
 ) -> Result<String, OutputError> {
     match format {
+        OutputFormat::Oms(format) => render_oms_reports(std::slice::from_ref(decoded), format),
         OutputFormat::Json => {
             serde_json::to_string_pretty(decoded).map_err(|error| OutputError::Serialization {
                 format: "json",
@@ -706,7 +1134,7 @@ pub fn decode_hex_bytes(input: &str) -> Result<Vec<u8>, OutputError> {
     let mut token_start = 0usize;
     let mut saw_separator = true;
     for (index, character) in trimmed.char_indices() {
-        if character.is_ascii_whitespace() || matches!(character, ':' | '-') {
+        if character.is_ascii_whitespace() || matches!(character, ':' | '-' | ',') {
             if !token.is_empty() {
                 push_hex_token(&mut bytes, &token, token_start)?;
                 token.clear();
@@ -764,7 +1192,7 @@ fn prepare_security(
     let _ = session;
     #[cfg(feature = "decryption-mode-13")]
     if mode == Some(SecurityMode::SpecificUsage13) {
-        return tls::prepare_mode13(user_data, session);
+        return tls::prepare_mode13(user_data, wireless_id, key, session);
     }
     #[cfg(feature = "decryption-mode-13")]
     if session.is_some() {
@@ -835,6 +1263,15 @@ fn prepare_security(
                 message: "decryption returned an invalid payload length".to_string(),
             })?
             .to_vec();
+        if cfg!(feature = "oms-gen2")
+            && mode == Some(SecurityMode::AesCbc128IvNonZero)
+            && !decrypted.starts_with(&[0x2f, 0x2f])
+        {
+            return Err(OutputError::Decryption {
+                code: "security.decryption_failed",
+                message: "Mode 5 decryption verification bytes do not match".into(),
+            });
+        }
         Ok(SecurityContext {
             encrypted,
             mode,
@@ -886,7 +1323,7 @@ fn security_fields(
                 .as_ref()
                 .is_some_and(|ell| ell.encryption.is_some());
             let mode = short_tpl_header.configuration_field.security_mode();
-            if ell_encrypted && matches!(mode, SecurityMode::NoEncryption) {
+            if ell_encrypted && !short_tpl_header.is_encrypted() {
                 (true, None, true)
             } else {
                 (short_tpl_header.is_encrypted(), Some(mode), ell_encrypted)
@@ -991,7 +1428,7 @@ fn build_wired_output(
             data,
         } => (
             "long",
-            Some(frame_function_name(function)),
+            Some(*function),
             Some(address.to_string()),
             Some(*data),
         ),
@@ -1001,16 +1438,13 @@ fn build_wired_output(
             data,
         } => (
             "control",
-            Some(frame_function_name(function)),
+            Some(*function),
             Some(address.to_string()),
             Some(*data),
         ),
-        wired::WiredFrame::ShortFrame { function, address } => (
-            "short",
-            Some(frame_function_name(function)),
-            Some(address.to_string()),
-            None,
-        ),
+        wired::WiredFrame::ShortFrame { function, address } => {
+            ("short", Some(*function), Some(address.to_string()), None)
+        }
         wired::WiredFrame::SingleCharacter { .. } => ("single_character", None, None, None),
         _ => ("unknown", None, None, None),
     };
@@ -1019,9 +1453,16 @@ fn build_wired_output(
         "wired",
         FrameOutput {
             kind: kind.to_string(),
-            function,
+            function: function.as_ref().map(frame_function_name),
             address,
-            control_field: None,
+            control_field: match parsed.frame {
+                wired::WiredFrame::LongFrame { .. } | wired::WiredFrame::ControlFrame { .. } => {
+                    original.get(4)
+                }
+                wired::WiredFrame::ShortFrame { .. } => original.get(1),
+                _ => None,
+            }
+            .map(|byte| format!("{byte:02X}")),
         },
         original,
         original,
@@ -1119,13 +1560,22 @@ fn build_output(
     security_context: SecurityContext,
     include_enrichment: bool,
 ) -> DecodedOutput {
+    let fragment = application_error.is_some() && payload.is_some_and(fragments::is_fragment);
     let mut diagnostics = Vec::new();
     if let Some(error) = application_error {
+        let (code, message) = if fragment {
+            (
+                "fragment.incomplete",
+                "Supply all fragments in order to decode this message".to_owned(),
+            )
+        } else {
+            ("application.partial", error.to_string())
+        };
         diagnostics.push(Diagnostic {
             severity: "warning".to_string(),
-            code: "application.partial".to_string(),
+            code: code.into(),
             layer: "application".to_string(),
-            message: error.to_string(),
+            message,
             offset_start: None,
             offset_end: None,
         });
@@ -1154,6 +1604,8 @@ fn build_output(
             layer: "security".to_string(),
             message: if security_context.tls.is_some() {
                 "TLS payload was decrypted and its authentication tags were verified"
+            } else if security_context.mode == Some(SecurityMode::AesCbc128IvZero) {
+                "AES-CBC payload was decrypted and its AES-CMAC was verified"
             } else {
                 "AES-CCM payload was decrypted and its authentication tag was verified"
             }
@@ -1170,7 +1622,7 @@ fn build_output(
             offset_start: None,
             offset_end: None,
         });
-    } else if security_context.key_supplied {
+    } else if security_context.key_supplied && !fragment {
         diagnostics.push(Diagnostic {
             severity: "info".to_string(),
             code: "security.key_unused".to_string(),
@@ -1181,8 +1633,44 @@ fn build_output(
         });
     }
 
-    let (meter, transport) = meter_and_transport(user_data, wireless_id);
-    let (record_outputs, record_error) = collect_records(records, meter.identity.as_ref());
+    let (meter, mut transport) = meter_and_transport(user_data, wireless_id);
+    if matches!(
+        frame.kind.as_str(),
+        "wireless" | "long" | "control" | "application_layer"
+    ) {
+        transport.outer_ci = payload.and_then(|data| data.first().copied());
+        if let (
+            Some(bytes),
+            Some(user_data::UserDataBlock::VariableDataStructureWithoutTplHeader {
+                variable_data_block,
+                ..
+            }),
+        ) = (payload, user_data)
+        {
+            transport.application_ci = bytes
+                .len()
+                .checked_sub(variable_data_block.len() + 1)
+                .and_then(|offset| bytes.get(offset))
+                .copied();
+        }
+    }
+    let (record_outputs, record_error) = match user_data {
+        Some(user_data::UserDataBlock::FixedDataStructure {
+            device_type_and_unit,
+            status,
+            counter1,
+            counter2,
+            ..
+        }) => (
+            fixed_record_outputs(*device_type_and_unit, *status, counter1, counter2, payload),
+            None,
+        ),
+        _ => collect_records(
+            records,
+            meter.identity.as_ref(),
+            oms::encrypted_record_prefix(&frame, user_data, &security_context),
+        ),
+    };
     if let Some((offset, message)) = record_error.as_ref() {
         diagnostics.push(Diagnostic {
             severity: "warning".to_string(),
@@ -1194,7 +1682,9 @@ fn build_output(
         });
     }
 
-    let (application, application_diagnostic) = application_output(user_data, &security_context);
+    let mut protocol_data = None;
+    let (application, application_diagnostic) =
+        application_output(user_data, &security_context, &mut protocol_data);
     let application_partial = application_diagnostic.is_some();
     if let Some(diagnostic) = application_diagnostic {
         diagnostics.push(diagnostic);
@@ -1217,7 +1707,9 @@ fn build_output(
         .decrypted_payload
         .as_deref()
         .map(hex_string);
-    let decryption_state = if !security_context.encrypted {
+    let decryption_state = if fragment {
+        "awaiting_fragments"
+    } else if !security_context.encrypted {
         "not_applicable"
     } else if security_context.authenticated() {
         "decrypted_authenticated"
@@ -1230,18 +1722,62 @@ fn build_output(
     };
     let payload_protection = if security_context.encrypted {
         "encrypted"
-    } else if security_context.ell_encrypted {
+    } else if security_context.ell_encrypted || fragment {
         "unknown"
     } else {
         "cleartext"
     };
     let mode = security_context.mode;
+    let authentication = user_data.and_then(user_data::UserDataBlock::authentication);
+    let (key_id, key_version, message_counter) = match mode.map(|m| m.to_bits()) {
+        Some(10) => {
+            let body = user_data
+                .and_then(user_data::UserDataBlock::transport_payload)
+                .map(|(_, body)| body);
+            let extension = transport.configuration_extension;
+            let version_present = extension.is_some_and(|value| value & 0x40 != 0);
+            let offset = 2 + usize::from(version_present);
+            let counter = body
+                .and_then(|bytes| bytes.get(offset..)?.first_chunk::<4>())
+                .copied()
+                .map(u32::from_le_bytes);
+            (
+                extension.map(|v| (v & 15) as u8),
+                body.filter(|_| version_present)
+                    .and_then(|v| v.get(2))
+                    .copied(),
+                counter,
+            )
+        }
+        _ => (
+            transport
+                .configuration_extension
+                .filter(|_| mode.is_some_and(|m| m.to_bits() == 7))
+                .map(|v| (v & 15) as u8),
+            transport.afl_key_information.map(|v| (v >> 8) as u8),
+            authentication.map(|a| a.message_counter),
+        ),
+    };
     let partial = application_error.is_some()
         || application_partial
         || record_error.is_some()
         || (security_context.encrypted && !security_context.decrypted);
 
+    let record_availability = if fragment {
+        RecordAvailability::Fragmented
+    } else if security_context.encrypted && !security_context.decrypted {
+        RecordAvailability::Encrypted
+    } else if records.is_none() {
+        RecordAvailability::Unavailable
+    } else if record_error.is_some() {
+        RecordAvailability::Partial
+    } else {
+        RecordAvailability::Complete
+    };
     DecodedOutput {
+        protocol_data,
+        lpwan: None,
+        record_availability,
         schema_version: SCHEMA_VERSION,
         decode_state: if partial { "partial" } else { "complete" }.to_string(),
         protocol: protocol.to_string(),
@@ -1255,20 +1791,16 @@ fn build_output(
             mode_code: mode.map(|value| value.to_bits()),
             decryption_state: decryption_state.to_string(),
             key_supplied: security_context.key_supplied,
-            key_id: user_data
-                .filter(|block| block.authentication().is_some())
-                .and_then(|block| block.transport_payload())
-                .and_then(|(_, data)| data.first())
-                .map(|extension| extension & 0x0f),
-            message_counter: user_data
-                .and_then(|block| block.authentication())
-                .map(|header| header.message_counter),
+            key_id,
+            key_version,
+            message_counter,
             tls: security_context.tls,
             encrypted_payload_hex,
             decrypted_payload_hex,
         },
         records: record_outputs,
         raw: RawOutput {
+            fragment_frames_hex: Vec::new(),
             input: None,
             original_frame_hex: hex_string(original),
             normalized_frame_hex: hex_string(normalized),
@@ -1289,7 +1821,15 @@ fn meter_and_transport(
     let link_identity = wireless_id.map(identity_from_wireless);
     let mut primary = link_identity.clone();
     let mut alternates = Vec::new();
+    let authentication = user_data.and_then(UserDataBlock::authentication);
     let mut transport = TransportOutput {
+        outer_ci: None,
+        application_ci: None,
+        configuration_extension: None,
+        body_length: None,
+        afl_key_information: authentication.and_then(|a| a.key_information),
+        authentication_type: authentication.map(|a| a.message_control & 15),
+        afl_message_length: authentication.and_then(|a| a.message_length),
         header_kind: None,
         secondary_address_mask: None,
         access_numbers: Vec::new(),
@@ -1364,6 +1904,14 @@ fn meter_and_transport(
                 transport.ell = Some(ell_output(ell));
             }
         }
+        Some(UserDataBlock::ExtendedLinkLayerOnly(ell)) => {
+            transport.header_kind = Some("ell".to_string());
+            transport.access_numbers.push(SourcedU8 {
+                source: "ell".to_string(),
+                value: ell.access_number,
+            });
+            transport.ell = Some(ell_output(ell));
+        }
         Some(UserDataBlock::FixedDataStructure {
             identification_number,
             access_number,
@@ -1371,12 +1919,13 @@ fn meter_and_transport(
             device_type_and_unit,
             ..
         }) => {
+            let [a, b] = device_type_and_unit.to_be_bytes();
             primary = Some(MeterIdentity {
                 source: "application.fixed".to_string(),
                 id: Some(identification_number.to_string()),
                 manufacturer_code: None,
                 version: None,
-                device_type: Some(format!("fixed type/unit 0x{device_type_and_unit:04X}")),
+                device_type: Some(crate::fixed::medium(a, b).into()),
                 device_type_code: None,
             });
             transport.header_kind = Some("fixed".to_string());
@@ -1430,6 +1979,21 @@ fn meter_and_transport(
         Some(_) => {}
     }
 
+    if let Some((header, body)) = user_data
+        .and_then(UserDataBlock::transport_payload)
+        .filter(|_| transport.configuration.is_some())
+    {
+        transport.application_ci = Some(header.control_information);
+        transport.body_length = Some(body.len());
+        transport.configuration_extension =
+            match header.configuration_field.security_mode().to_bits() {
+                7 | 13 => body.first().copied().map(u16::from),
+                10 => body.first_chunk::<2>().copied().map(u16::from_le_bytes),
+                _ => None,
+            };
+    } else if let Some(UserDataBlock::ApplicationMessage(message)) = user_data {
+        transport.application_ci = Some(message.control_information);
+    }
     (
         MeterOutput {
             identity: primary,
@@ -1514,24 +2078,82 @@ fn enrichment_for(code: &str) -> Option<EnrichmentOutput> {
     })
 }
 
+fn fixed_record_outputs(
+    types: u16,
+    status: user_data::StatusField,
+    counter1: &user_data::Counter,
+    counter2: &user_data::Counter,
+    payload: Option<&[u8]>,
+) -> Vec<RecordOutput> {
+    let readings = crate::fixed::readings(types, status.bits(), counter1, counter2);
+    let raw = payload.and_then(|bytes| bytes.last_chunk::<8>());
+    let binary = status.contains(user_data::StatusField::COUNTER_BINARY_SIGNED);
+    readings
+        .into_iter()
+        .enumerate()
+        .map(|(index, reading)| RecordOutput {
+            transport_protection: None,
+            index,
+            function: if reading.stored {
+                "Stored value"
+            } else {
+                "Actual value"
+            }
+            .into(),
+            storage_number: u64::from(reading.stored),
+            tariff: 0,
+            subunit: 0,
+            quantities: vec![format!("Counter {}", index + 1)],
+            value: ValueOutput {
+                kind: "decimal".into(),
+                value: Some(reading.value.to_string().into()),
+            },
+            unit: Some(reading.unit.into()),
+            data_coding: if binary {
+                "32-bit integer"
+            } else {
+                "8-digit BCD"
+            }
+            .into(),
+            header_hex: format!("{:02X}", reading.unit_byte),
+            data_hex: raw
+                .and_then(|bytes| bytes.get(index * 4..index * 4 + 4))
+                .map(hex_string)
+                .unwrap_or_default(),
+            manufacturer_fields: Vec::new(),
+        })
+        .collect()
+}
+
 fn collect_records(
     records: Option<&user_data::DataRecords<'_>>,
     identity: Option<&MeterIdentity>,
+    encrypted_prefix: Option<usize>,
 ) -> (Vec<RecordOutput>, Option<(usize, String)>) {
     let Some(records) = records else {
         return (Vec::new(), None);
     };
     let mut output = Vec::new();
     let mut offset = 0usize;
+    let mut bases = Vec::new();
+    let mut first_error = None;
     let mut profiles = profiles::ProfileHistory::default();
-    for item in records.clone() {
+    let mut records = records.clone();
+    while let Some(item) = records.next() {
         match item {
             Ok(record) => {
                 let size = record.raw_bytes().len();
                 let mut parsed = record_output(output.len(), &record);
-                if let Some(value) = profiles.observe(&record) {
-                    parsed.value = value;
-                }
+                let end = records.consumed_bytes();
+                parsed.transport_protection = encrypted_prefix.map(|boundary| {
+                    if end <= boundary {
+                        RecordProtection::Encrypted
+                    } else if end - size >= boundary {
+                        RecordProtection::Clear
+                    } else {
+                        RecordProtection::Mixed
+                    }
+                });
                 if let (Some(identity), [0x0f, tail @ ..]) = (identity, record.raw_bytes()) {
                     parsed.manufacturer_fields = manufacturer_fields(identity, tail);
                 }
@@ -1545,13 +2167,33 @@ fn collect_records(
                         value: Some(value.to_string().into()),
                     };
                 }
+                match profile::decode(&record, &bases, &mut profiles) {
+                    Ok(Some(value)) => parsed.value = value,
+                    Ok(None) => {}
+                    Err(message) => {
+                        first_error.get_or_insert_with(|| (offset, message.into()));
+                        parsed.value = ValueOutput {
+                            kind: "compact_profile".into(),
+                            value: None,
+                        };
+                    }
+                }
+                if matches!(
+                    record.value(),
+                    Some(DataType::Number(_) | DataType::LossyNumber(_))
+                ) {
+                    bases.push(record.raw_bytes);
+                }
                 output.push(parsed);
                 offset += size;
             }
-            Err(error) => return (output, Some((offset, error.to_string()))),
+            Err(error) => {
+                first_error.get_or_insert_with(|| (offset, error.to_string()));
+                break;
+            }
         }
     }
-    (output, None)
+    (output, first_error)
 }
 
 fn multical_energy_register(identity: &MeterIdentity, raw: &[u8]) -> Option<(&'static str, u32)> {
@@ -1651,6 +2293,7 @@ fn record_output(index: usize, record: &user_data::DataRecord<'_>) -> RecordOutp
         .filter(|unit| !unit.is_empty());
 
     RecordOutput {
+        transport_protection: None,
         index,
         function,
         storage_number,
@@ -1811,11 +2454,17 @@ fn standardized_word(word: &str, first: bool) -> String {
 }
 
 fn value_output(record: &user_data::DataRecord<'_>) -> ValueOutput {
+    if let Some(time) = profile::time_point(record) {
+        return time;
+    }
     let information = record.data_information();
     let value_information = record.value_information();
     let scale = value_information.map(|value| value.decimal_scale_exponent);
     let offset = record_offset_power10(record);
 
+    let raw_value = record
+        .raw_bytes()
+        .get(record.data_record_header.get_size()..);
     match record.value() {
         Some(DataType::Number(number)) | Some(DataType::LossyNumber(number)) => {
             if information
@@ -1844,6 +2493,18 @@ fn value_output(record: &user_data::DataRecord<'_>) -> ValueOutput {
             kind: "text".to_string(),
             value: Some(serde_json::Value::String(text.to_string())),
         },
+        Some(DataType::Date(..)) if raw_value == Some(&[0, 0]) => ValueOutput {
+            kind: "date".into(),
+            value: Some(serde_json::Value::Null),
+        },
+        Some(DataType::DateTime(..))
+            if matches!(raw_value, Some([0, 0, 0, 0]) | Some([0x80..=0xff, _, _, _])) =>
+        {
+            ValueOutput {
+                kind: "datetime".into(),
+                value: Some(serde_json::Value::Null),
+            }
+        }
         Some(DataType::Date(day, month, year)) => {
             temporal_value("date", day, month, year, None, None, None)
         }
@@ -2996,7 +3657,7 @@ mod tests {
     #[test]
     fn strict_hex_rejects_odd_and_invalid_input() {
         assert!(decode_hex_bytes("123").is_err());
-        assert!(decode_hex_bytes("68,3D").is_err());
+        assert_eq!(decode_hex_bytes("68,3D").unwrap(), [0x68, 0x3d]);
         assert!(decode_hex_bytes("0x6").is_err());
     }
 
