@@ -2,10 +2,7 @@ name: Mutation testing
 
 on:
   pull_request:
-    branches: [main]
-    paths:
-      - '**/*.rs'
-      - '.github/workflows/mutation-testing.yml'
+    branches: [main, 'oms/**']
 
 permissions:
   contents: read
@@ -16,8 +13,12 @@ concurrency:
 
 jobs:
   mutants:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
         with:
@@ -27,6 +28,7 @@ jobs:
       - name: Get changed Rust lines from the pull request
         id: changes
         run: |
+          mkdir -p "$RUNNER_TEMP/mutation-results"
           git diff HEAD^1 HEAD -- '*.rs' > "$RUNNER_TEMP/changes.diff"
           if ! git diff --quiet HEAD^1 HEAD -- 'wasm/*.rs'; then
             package_id=$(cargo pkgid --locked wasm-bindgen)
@@ -40,9 +42,11 @@ jobs:
 
       - name: Test native mutations on changed lines
         run: >-
-          cargo mutants --workspace --exclude 'wasm/**' --cargo-arg=--workspace --cargo-arg=--locked
-          --features m-bus-parser/std,m-bus-parser/decryption
-          --in-diff "$RUNNER_TEMP/changes.diff" --output "$RUNNER_TEMP/mutation-results/native"
+          bash .github/scripts/run-mutations.sh "$RUNNER_TEMP/mutation-results/native"
+          --workspace --exclude 'wasm/**' --cargo-arg=--workspace --cargo-arg=--locked
+          --features m-bus-parser/std,m-bus-parser/decryption,m-bus-parser/oms-gen5
+          --shard ${{ matrix.shard }}/4
+          --in-diff "$RUNNER_TEMP/changes.diff"
 
       - name: Install WebAssembly test runner
         if: steps.changes.outputs.bindgen != ''
@@ -57,16 +61,32 @@ jobs:
         run: |
           rustup target add wasm32-unknown-unknown
           export GECKODRIVER=geckodriver
-          cargo mutants --workspace --file 'wasm/**' \
+          bash .github/scripts/run-mutations.sh "$RUNNER_TEMP/mutation-results/wasm" --workspace --file 'wasm/**' \
             --test-package m-bus-parser-wasm-pack --test-package m-bus-website-wasm \
             --features m-bus-website-wasm/parser,m-bus-website-wasm/syntax \
             --cargo-arg=--target=wasm32-unknown-unknown --cargo-arg=--locked \
-            --in-diff "$RUNNER_TEMP/changes.diff" --output "$RUNNER_TEMP/mutation-results/wasm"
+            --shard ${{ matrix.shard }}/4 --in-diff "$RUNNER_TEMP/changes.diff"
 
       - name: Upload mutation results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: mutation-results
+          name: mutation-results-${{ matrix.shard }}
           path: ${{ runner.temp }}/mutation-results/
-          if-no-files-found: ignore
+          if-no-files-found: error
+
+  mutation-score:
+    needs: mutants
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: mutation-results-*
+          path: ${{ runner.temp }}/mutation-scores
+      - name: Check the mutation catch rate on changed lines
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 .github/scripts/mutation-score.py "$PR_NUMBER" "$RUNNER_TEMP/mutation-scores"

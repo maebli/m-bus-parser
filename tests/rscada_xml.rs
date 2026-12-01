@@ -8,6 +8,9 @@
 #![cfg(feature = "std")]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+#[path = "support/rscada_xml.rs"]
+mod rscada_xml;
+
 use std::fs;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -85,6 +88,7 @@ fn xml_output_matches_libmbus_normalized_xml() {
         let name = hex_path.file_stem().unwrap().to_string_lossy().into_owned();
         let input = fs::read_to_string(&hex_path).unwrap();
         let expected = fs::read_to_string(&norm_path).unwrap();
+        let expected = rscada_xml::expected_xml(&name, expected);
         let actual = m_bus_parser::serialize_mbus_data(&input, "xml", None);
         let known_mismatch = KNOWN_MISMATCHES.contains(&name.as_str());
 
