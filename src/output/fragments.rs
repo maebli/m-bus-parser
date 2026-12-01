@@ -428,6 +428,9 @@ pub fn decode_fragment_frames(
     options: &DecodeOptions,
 ) -> Result<FragmentOutput, OutputError> {
     if let [stream] = packets {
+        if complete_wireless_frame(stream) && !afl_frame(stream) {
+            return decode_capture_bytes(stream, options);
+        }
         if wired_frame_size(stream).is_some_and(|size| stream.len() > size) {
             return decode_wired_stream(stream, options);
         }

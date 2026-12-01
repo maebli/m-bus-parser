@@ -293,3 +293,19 @@ fn tr07_history_and_tr12_grid_readings_match_the_published_values() {
         ]
     );
 }
+
+#[test]
+fn one_wireless_telegram_is_a_complete_capture_but_one_afl_fragment_is_not() {
+    let packet = hex::decode("1444AE0C7856341201078C2027780B134365877AC5").unwrap();
+    let options = DecodeOptions::default();
+    let capture = m_bus_parser::decode_fragment_frames(&[&packet], &options).unwrap();
+    let single = decode_bytes(&packet, &options).unwrap();
+    assert_eq!(
+        serde_json::to_value(capture).unwrap(),
+        serde_json::to_value(single).unwrap()
+    );
+
+    let first_fragment = hex::decode(TR06_READING[0]).unwrap();
+    let error = m_bus_parser::decode_fragment_frames(&[&first_fragment], &options).unwrap_err();
+    assert_eq!(error.code(), "fragment.invalid");
+}
