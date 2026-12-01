@@ -218,3 +218,16 @@ fn unrecognized_gwf_payloads_keep_the_raw_tail() {
         assert_eq!(record.data_hex.replace(' ', ""), tail);
     }
 }
+
+#[test]
+fn a_single_wired_packet_decodes_like_a_standalone_frame() {
+    let packet = m_bus_parser::decode_hex_bytes(WIRED_FRAME).unwrap();
+    let options = DecodeOptions::default();
+    let capture = m_bus_parser::decode_fragment_frames(&[&packet], &options).unwrap();
+    let frame = m_bus_parser::decode_bytes(&packet, &options).unwrap();
+    assert_eq!(
+        serde_json::to_value(capture).unwrap(),
+        serde_json::to_value(frame).unwrap()
+    );
+    assert!(m_bus_parser::decode_fragment_frames(&[], &options).is_err());
+}
