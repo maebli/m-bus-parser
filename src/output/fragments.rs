@@ -348,7 +348,7 @@ pub fn decode_fragment_frames(
             return decode_wired_stream(stream, options);
         }
     }
-    if packets.len() > 1 && packets.iter().all(|packet| complete_wired_frame(packet)) {
+    if !packets.is_empty() && packets.iter().all(|packet| complete_wired_frame(packet)) {
         return decode_wired_packets(packets, options);
     }
     if !matches!(packets.first(), Some([1, ..])) {
