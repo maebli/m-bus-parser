@@ -262,6 +262,39 @@ fn clock_management_accepts_optional_gateway_fields() {
 }
 
 #[test]
+fn clock_adjustment_limit_applies_to_relative_commands_only() {
+    for (apdu, expected) in [
+        ("013B0000", Some("passed")),
+        ("02000100", Some("passed")),
+        ("01010100", Some("failed")),
+        ("02010100", Some("failed")),
+        ("01000001", Some("failed")),
+        ("013F0000", Some("failed")),
+        ("03010203", None),
+    ] {
+        let body = format!("6C785634129315330301000000{apdu}");
+        assert_eq!(
+            status(
+                &report(&frame(0x43, GATEWAY, &body)),
+                "Clock adjustment limit"
+            ),
+            expected,
+            "{apdu}"
+        );
+    }
+    let timestamp = frame(0x44, METER, "7A01000000046D00104111");
+    let bsi = timestamp.assess_oms_with_options(OmsCaptureOptions {
+        national_profile: Some(m_bus_parser::output::OmsNationalProfile::BsiBidirectional),
+        ..Default::default()
+    });
+    assert!(bsi.findings.iter().any(|row| row.rule == "DT1!"));
+    assert!(bsi.findings.iter().all(|row| !matches!(
+        row.rule,
+        "Clock adjustment limit" | "National profile clock service"
+    )));
+}
+
+#[test]
 fn fresh_authenticated_counters_use_sender_specific_increments() {
     use m_bus_oms_rules::sequence::ExchangeFrame;
     let observation = |function, counter, access| ExchangeFrame {

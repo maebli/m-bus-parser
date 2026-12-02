@@ -80,10 +80,18 @@ pub(super) fn sitp_blocks(
     Some((command, blocks))
 }
 
-fn clock_fields(fields: &serde_json::Value) -> Option<m_bus_oms_rules::layers::ClockFields> {
-    if fields.get("protocol_id")?.as_u64()? != 4 {
-        return None;
+pub(super) fn check_clock_adjustment(clock: &serde_json::Value, report: &mut OmsReport) {
+    if matches!(clock["operation"].as_str(), Some("Add" | "Subtract")) {
+        let time = clock.pointer("/value/Time");
+        let components = [0, 1, 2].map(|index: usize| {
+            let value = time?.get(index)?.get("Single")?.as_u64()?;
+            u8::try_from(value).ok()
+        });
+        report.push(m_bus_oms_rules::layers::clock_adjustment_limit(components));
     }
+}
+
+fn clock_fields(fields: &serde_json::Value) -> Option<m_bus_oms_rules::layers::ClockFields> {
     let data = fields.get("apdu_hex")?.as_str()?;
     let octet = |field| u8::try_from(fields.get(field)?.as_u64()?).ok();
     Some(m_bus_oms_rules::layers::ClockFields {
@@ -96,13 +104,13 @@ fn clock_fields(fields: &serde_json::Value) -> Option<m_bus_oms_rules::layers::C
     })
 }
 
-pub(super) fn check_sitp_clocks(frame: &DecodedOutput, report: &mut OmsReport) {
+pub(super) fn check_sitp_clocks(frame: &DecodedOutput, report: &mut OmsReport) -> bool {
     let Some(fields) = frame
         .application
         .as_ref()
         .and_then(|app| app.decoded.as_ref())
     else {
-        return;
+        return false;
     };
     let blocks = fields
         .get("blocks")
@@ -112,12 +120,20 @@ pub(super) fn check_sitp_clocks(frame: &DecodedOutput, report: &mut OmsReport) {
     for block in blocks.iter().filter(|b| b["data_selector"] == 0x36) {
         m_bus_oms_rules::sitp::assess_asp20(block["application_mac_verified"].as_bool(), report);
     }
+    let mut has_clock = false;
     for block in blocks {
         super::key_wrap::assess(block, report);
+        if block.get("protocol_id").and_then(serde_json::Value::as_u64) == Some(4) {
+            has_clock = true;
+            if let Some(clock) = clock_fields(block) {
+                clock.assess(report);
+            }
+            if let Some(clock) = block.get("clock") {
+                check_clock_adjustment(clock, report);
+            }
+        }
     }
-    for clock in blocks.iter().filter_map(clock_fields) {
-        clock.assess(report);
-    }
+    has_clock
 }
 
 pub(super) fn encrypted_record_prefix(

@@ -5,7 +5,7 @@ use m_bus_core::ConfigurationField;
 macro_rules! annex_e {
     ($page:literal, $top:literal) => {
         concat!(
-            "https://oms-group.org/wp-content/uploads/2024/05/OMS-Spec_Vol2_AnnexE_B203.pdf#page=",
+            "https://oms-group.org/wp-content/uploads/2025/07/OMS-Spec_Vol2_AnnexE_B203.pdf#page=",
             $page,
             "&view=FitH,",
             $top
@@ -48,13 +48,13 @@ impl OmsNationalProfile {
         report: &mut TelegramReport,
     ) {
         let wireless = matches!(link, Link::Wireless(_));
-        if matches!(link, Link::Unavailable) && !lpwan {
-            return;
-        }
         let (reference, source_url) = match (self, wireless || lpwan) {
             (Self::Idis, true) => ("Annex E, Table E.2.1", annex_e!(12, 646)),
             (Self::Idis, false) => ("Annex E, Table E.2.2", annex_e!(13, 103)),
             (_, true) => ("Annex E, Table E.1.3", annex_e!(8, 266)),
+            (_, false) if matches!(link, Link::Unavailable) => {
+                ("Annex E, Tables E.1.3–4", annex_e!(8, 266))
+            }
             (_, false) => ("Annex E, Table E.1.4", annex_e!(9, 103)),
         };
         let mut check = |rule, valid, detail| {
@@ -93,17 +93,19 @@ impl OmsNationalProfile {
                 "The declared C1 or C2 radio mode must agree with the selected meter interface.",
             );
         }
-        if self != Self::Idis && clock {
+        let ci = fields.application_ci.or(fields.outer_ci);
+        let clock_service = clock || matches!(ci, Some(0x62 | 0x6c | 0x6d));
+        if self != Self::Idis && clock_service {
             check(
                 "National profile clock service",
                 false,
                 "The BSI meter profile excludes the OMS clock synchronisation protocol.",
             );
         }
-        if !matches!(
-            fields.application_ci.or(fields.outer_ci),
-            Some(0x72 | 0x78 | 0x7a)
-        ) {
+        if matches!(link, Link::Unavailable) {
+            return;
+        }
+        if !matches!(ci, Some(0x72 | 0x78 | 0x7a)) {
             return;
         }
         let mode = cf.map_or(0, |c| c.security_mode().to_bits());

@@ -125,6 +125,19 @@ fn uplink_ci(ci: u8) -> Option<bool> {
     }
 }
 
+pub fn clock_adjustment_limit(time: [Option<u8>; 3]) -> RuleFinding {
+    let allowed = matches!(
+        time,
+        [Some(0..=59), Some(0), Some(0)] | [Some(0), Some(1), Some(0)]
+    );
+    finding(
+        "Clock adjustment limit",
+        ("Annex M, M.2.5", annex_m!(22, 400)),
+        Some(allowed),
+        "An add or subtract command must request a specific offset of at most one minute.",
+    )
+}
+
 impl LayerFields {
     pub(super) fn readings_possible(&self) -> bool {
         self.application_ci.or(self.outer_ci).and_then(uplink_ci) != Some(false)

@@ -463,20 +463,6 @@ impl DecodedOutput {
             readings,
             options.taf7,
         );
-        if let Some(profile) = options.national_profile {
-            let clock = self
-                .application
-                .as_ref()
-                .is_some_and(|a| matches!(a.protocol.as_str(), "clock_set" | "clock_adjust"));
-            profile.check(
-                link,
-                self.lpwan.is_some(),
-                fields,
-                configuration,
-                clock,
-                &mut report,
-            );
-        }
         if let Some(manufacturer) = self
             .meter
             .identity
@@ -500,9 +486,29 @@ impl DecodedOutput {
                 &mut report,
             );
         }
-        if let Some((command, blocks)) = oms::sitp_blocks(self) {
+        if let Some(clock) = self
+            .application
+            .as_ref()
+            .and_then(|app| app.decoded.as_ref())
+            .and_then(|decoded| decoded.get("Clock"))
+        {
+            oms::check_clock_adjustment(clock, &mut report);
+        }
+        let sitp_clock = if let Some((command, blocks)) = oms::sitp_blocks(self) {
             m_bus_oms_rules::sitp::assess(&blocks, command, &mut report);
-            oms::check_sitp_clocks(self, &mut report);
+            oms::check_sitp_clocks(self, &mut report)
+        } else {
+            false
+        };
+        if let Some(profile) = options.national_profile {
+            profile.check(
+                link,
+                self.lpwan.is_some(),
+                fields,
+                configuration,
+                sitp_clock,
+                &mut report,
+            );
         }
         if let Some(mac) = &self.lpwan {
             mac.check(

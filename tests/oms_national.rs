@@ -31,7 +31,13 @@ fn national_checks_only_run_for_the_declared_interface() {
                 .findings
                 .iter()
                 .any(|f| f.rule == "National profile data protection"
-                    && f.status.as_str() == expected),
+                    && f.status.as_str() == expected
+                    && f.source_url
+                        .contains(if profile == OmsNationalProfile::Idis {
+                            "#page=12"
+                        } else {
+                            "#page=8"
+                        })),
             "{frame}"
         );
     }

@@ -153,3 +153,21 @@ fn wired_application_selection_with_security_disabled_needs_profile_evidence() {
         .any(|row| row.rule == "Application protocol encryption"
             && row.status.as_str() == "could_not_check"));
 }
+
+#[test]
+fn bsi_wired_profile_excludes_clock_commands_even_when_the_offset_is_valid() {
+    use m_bus_parser::output::{OmsCaptureOptions, OmsNationalProfile};
+    let payload = hex::decode("6C78563412931533030100000001000100").unwrap();
+    let frame = decode_bytes(&long(0x53, 1, &payload), &DecodeOptions::default()).unwrap();
+    let report = frame.assess_oms_with_options(OmsCaptureOptions {
+        national_profile: Some(OmsNationalProfile::BsiBidirectional),
+        ..Default::default()
+    });
+    let rule = report
+        .findings
+        .iter()
+        .find(|row| row.rule == "National profile clock service")
+        .unwrap();
+    assert_eq!(rule.status.as_str(), "failed");
+    assert_eq!(rule.reference, "Annex E, Table E.1.4");
+}
