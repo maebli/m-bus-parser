@@ -125,8 +125,9 @@ impl Profiles {
             ));
         }
         let data = reading.data.as_ref();
+        let element_coding = data.get(1).copied().unwrap_or_default() & 15;
         let layout = if let [length, control, distance, samples @ ..] = data {
-            let width = match control & 15 {
+            let width = match element_coding {
                 width @ 1..=4 => Some(usize::from(width)),
                 5 | 12 => Some(4),
                 6 | 14 => Some(6),
@@ -181,6 +182,23 @@ impl Profiles {
                 self.intervals.insert(start, shift);
             }
         }
+        let mut base_vib = vib[..index].to_vec();
+        if let Some(last) = base_vib.last_mut() {
+            *last &= 0x7f;
+        }
+        if terminal
+            && layout.is_some()
+            && let Some(tag) = crate::catalog::identify(
+                &base_vib,
+                reading.tariff,
+                (dif >> 4) & 3,
+                reading.storage,
+                recent,
+                element_coding,
+            )
+        {
+            super::check_tag_encryption(tag.0, reading.protection, n, results);
+        }
         let Some(parameters) = taf7 else {
             return true;
         };
@@ -203,16 +221,18 @@ impl Profiles {
         ));
         if let Some((control, _, count)) = layout {
             if control >> 6 != 0 && terminal {
-                let mut base_vib = vib[..index].to_vec();
-                if let Some(last) = base_vib.last_mut() {
-                    *last &= 0x7f;
-                }
                 self.differential.push((n, register(base_vib)));
             }
+            let nominal = parameters.nominal_transmission_interval_ms;
+            let valid_count = if count <= 2 || nominal == Some(0) {
+                Some(false)
+            } else {
+                interval.zip(nominal).map(|(spacing, nominal)| {
+                    (count as u128 - 2) * u128::from(spacing) == 3 * u128::from(nominal)
+                })
+            };
             results.push(check("TAF7 measurement count", "Annex R, R.2.3 equation 6", annex_r!(11, 430),
-                interval.zip(parameters.nominal_transmission_interval_ms).map(|(spacing, nominal)| {
-                    nominal != 0 && (count as u128) * u128::from(spacing) == 3 * u128::from(nominal) + 2 * u128::from(spacing)
-                }), "The encoded number of profile values must equal three nominal transmission intervals divided by the profile interval, plus two.", Some(n)));
+                valid_count, "The encoded number of profile values must equal three nominal transmission intervals divided by the profile interval, plus two.", Some(n)));
             results.push(check(
                 "TAF7 profile interval and acceptance window",
                 "Annex R, R.2.3 equation 2",

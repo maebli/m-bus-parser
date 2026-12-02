@@ -90,6 +90,12 @@ impl LayerFields {
         direction: Option<bool>,
         results: &mut Vec<RuleFinding>,
     ) {
+        use crate::lpwan::LpwanDirection;
+        let direction = match self.lpwan_direction {
+            Some(LpwanDirection::Uplink) => Some(true),
+            Some(LpwanDirection::Downlink) => Some(false),
+            _ => direction,
+        };
         let ci_fields = self
             .outer_ci
             .into_iter()
@@ -107,6 +113,14 @@ impl LayerFields {
                 Some(listed),
                 "The CI field must appear in the OMS list.",
             ));
+            if self.lpwan_direction.is_some() && listed {
+                results.push(finding(
+                    "CI on OMS LPWAN",
+                    ("§2.2, Table 1 note f", crate::sources::ci_row(ci)),
+                    Some(!matches!(ci, 0x50..=0x52 | 0x54 | 0x70..=0x71 | 0xb8 | 0xbb | 0xbd..=0xbf | 0xcf)),
+                    "The CI field must be permitted on an OMS LPWAN link.",
+                ));
+            }
             if let Some(up) = specified_direction {
                 results.push(finding(
                     "CI transmission direction",

@@ -115,6 +115,64 @@ fn encryption_required(tag: &str) -> Option<bool> {
     }
 }
 
+fn check_tag_encryption(
+    tag: &'static str,
+    protection: Option<RecordProtection>,
+    n: usize,
+    results: &mut Vec<RuleFinding>,
+) {
+    let Some(protection) = protection else { return };
+    let mut accepted = false;
+    let mut rejected = false;
+    let mut requirement = None;
+    for candidate in tag.split(" / ") {
+        let Some(encrypted) = encryption_required(candidate) else {
+            accepted = true;
+            continue;
+        };
+        let expected = if encrypted {
+            RecordProtection::Encrypted
+        } else {
+            RecordProtection::Clear
+        };
+        requirement = Some(expected);
+        if protection == expected {
+            accepted = true;
+        } else {
+            rejected = true;
+        }
+    }
+    let Some(required) = requirement else { return };
+    let (status, detail) = if accepted && rejected {
+        (
+            RuleStatus::CouldNotCheck,
+            "The candidate tags have different protection requirements for these bytes.",
+        )
+    } else {
+        let detail = if required == RecordProtection::Encrypted {
+            "Annex B requires encryption for the protected tag."
+        } else {
+            "Annex B requires this tag to be in cleartext."
+        };
+        (
+            if rejected {
+                RuleStatus::Failed
+            } else {
+                RuleStatus::Passed
+            },
+            detail,
+        )
+    };
+    results.push(RuleFinding {
+        rule: "Data point encryption",
+        reference: "§9.1 / Annex B.2",
+        source_url: crate::sources::tag_page(tag),
+        status,
+        detail,
+        record_number: Some(n),
+    });
+}
+
 pub struct Reading<H> {
     pub protection: Option<RecordProtection>,
     pub header: H,
@@ -123,6 +181,16 @@ pub struct Reading<H> {
     pub tariff: u64,
     pub subunit: u64,
     pub storage: u64,
+}
+
+#[derive(Eq, PartialEq, Ord, PartialOrd)]
+struct UnmappedDataPoint {
+    function: u8,
+    tariff: u64,
+    subunit: u64,
+    storage: u64,
+    final_zero_dife: bool,
+    value_information: Vec<u8>,
 }
 
 #[derive(Eq, PartialEq, Ord, PartialOrd)]
@@ -155,6 +223,7 @@ pub(super) struct Readings {
     range_encodings: BTreeSet<(u8, u64, u64, u64)>,
     pub(super) taf7: Option<Taf7Parameters>,
     first_duplicate: Option<usize>,
+    unmapped_points: BTreeSet<UnmappedDataPoint>,
     unknown: Option<usize>,
 }
 
@@ -199,17 +268,38 @@ impl Readings {
             return;
         }
         self.observe_descriptors(&reading, dib, vib, device, n, results);
-        let historical_date =
-            self.ranges
-                .observe_date(&reading, vib, dif, end > 0 && header[end] == 0);
+        let function = (dif >> 4) & 3;
+        let final_zero_dife = dib[1..].last() == Some(&0);
+        let historical_date = self
+            .ranges
+            .observe_date(&reading, vib, dif, final_zero_dife);
         let Some(tag) = identify(
             vib,
             reading.tariff,
-            (dif >> 4) & 3,
+            function,
             reading.storage,
-            end > 0 && header[end] == 0,
+            final_zero_dife,
             coding,
         ) else {
+            if !vib.is_empty()
+                && !self.unmapped_points.insert(UnmappedDataPoint {
+                    function,
+                    tariff: reading.tariff,
+                    subunit: reading.subunit,
+                    storage: reading.storage,
+                    final_zero_dife,
+                    value_information: vib.to_vec(),
+                })
+            {
+                results.push(RuleFinding {
+                    rule: "Duplicate M-Bus data point",
+                    reference: "§8.4.4",
+                    source_url: primary!(75, 148),
+                    status: RuleStatus::Failed,
+                    detail: "An earlier record has the same function, address and value information.",
+                    record_number: Some(n),
+                });
+            }
             if !historical_date {
                 self.unknown.get_or_insert(n);
             }
@@ -219,46 +309,7 @@ impl Readings {
         if valid {
             self.ranges.observe(tag.0, &reading, vib, n);
         }
-        if let Some(protection) = reading.protection {
-            let mut requires_clear = false;
-            let mut requires_encrypted = false;
-            let mut optional = false;
-            for candidate in tag.0.split(" / ") {
-                match encryption_required(candidate) {
-                    Some(true) => requires_encrypted = true,
-                    Some(false) => requires_clear = true,
-                    None => optional = true,
-                }
-            }
-            if requires_clear || requires_encrypted {
-                let accepted = optional
-                    || requires_encrypted && protection == RecordProtection::Encrypted
-                    || requires_clear && protection == RecordProtection::Clear;
-                let rejected = requires_clear && protection != RecordProtection::Clear
-                    || requires_encrypted && protection != RecordProtection::Encrypted;
-                let ambiguous = accepted && rejected;
-                results.push(RuleFinding {
-                    rule: "Data point encryption",
-                    reference: "§9.1 / Annex B.2",
-                    source_url: crate::sources::tag_page(tag.0),
-                    status: if ambiguous {
-                        RuleStatus::CouldNotCheck
-                    } else if rejected {
-                        RuleStatus::Failed
-                    } else {
-                        RuleStatus::Passed
-                    },
-                    detail: if ambiguous {
-                        "The candidate tags have different protection requirements for these bytes."
-                    } else if requires_encrypted {
-                        "Annex B requires encryption for the protected tag."
-                    } else {
-                        "Annex B requires this tag to be in cleartext."
-                    },
-                    record_number: Some(n),
-                });
-            }
-        }
+        check_tag_encryption(tag.0, reading.protection, n, results);
         results.push(RuleFinding {
             rule: tag.0,
             reference: "Annex B, MB-Data-Tags",
@@ -279,25 +330,34 @@ impl Readings {
             device @ (0x02..=0x04 | 0x06..=0x08 | 0x0a..=0x0d | 0x15..=0x16 | 0x20..=0x21),
         ) = device.filter(|_| reading.subunit == 0)
         {
-            let applicable = tag
-                .0
-                .split(" / ")
-                .filter_map(|name| meter_tag(name, device))
-                .any(|listed| listed);
+            let mut assignments = tag.0.split(" / ").map(|name| meter_tag(name, device));
+            let (status, detail) = if assignments.clone().any(|listed| listed == Some(true)) {
+                (
+                    RuleStatus::Passed,
+                    "The tag is listed for this device type.",
+                )
+            } else if historical_date {
+                (
+                    RuleStatus::CouldNotCheck,
+                    "The record can also be a date for a historical reading.",
+                )
+            } else if assignments.all(|listed| listed == Some(false)) {
+                (
+                    RuleStatus::Failed,
+                    "Annex B does not assign the transmitted tag to this device type.",
+                )
+            } else {
+                (
+                    RuleStatus::CouldNotCheck,
+                    "The meter assignment for a candidate tag is unknown.",
+                )
+            };
             results.push(RuleFinding {
                 rule: "Tag for device type",
                 reference: "Annex B, MB-Data-Tags",
                 source_url: crate::sources::tag_page(tag.0),
-                status: if applicable {
-                    RuleStatus::Passed
-                } else {
-                    RuleStatus::NotApplicable
-                },
-                detail: if applicable {
-                    "The tag is listed for this device type."
-                } else {
-                    "The Annex B meter column does not assign this tag to the device type."
-                },
+                status,
+                detail,
                 record_number: Some(n),
             });
         }

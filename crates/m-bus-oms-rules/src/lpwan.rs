@@ -59,6 +59,23 @@ pub struct LpwanHeader {
     pub upper_layer_octets: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LpwanDirection {
+    Uplink,
+    Downlink,
+    Unknown,
+}
+
+impl LpwanDirection {
+    pub fn from_header(header: u8) -> Self {
+        match header & 15 {
+            0..=2 | 8 | 9 => Self::Uplink,
+            12 | 13 => Self::Downlink,
+            _ => Self::Unknown,
+        }
+    }
+}
+
 pub fn has_mac_crc(frame: &[u8]) -> bool {
     let Some((data, expected)) = frame
         .len()
@@ -269,7 +286,7 @@ impl LpwanHeader {
     }
 
     pub fn downlink(&self) -> bool {
-        matches!(self.header & 15, 12 | 13)
+        LpwanDirection::from_header(self.header) == LpwanDirection::Downlink
     }
 
     pub fn check(
@@ -298,7 +315,7 @@ impl LpwanHeader {
             "LPWAN MAC frame type",
             "Annex Q, Table Q.74",
             annex_q!(82, 85),
-            matches!(kind, 0..=2 | 8 | 9 | 12 | 13),
+            LpwanDirection::from_header(self.header) != LpwanDirection::Unknown,
             "The assigned MAC frame types are MSNR, MRSP, MERR, MACC, MACK, MCNR and MCMD.",
         );
         check(

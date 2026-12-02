@@ -63,6 +63,18 @@ fn profile_d_reports_transport_counter_and_validates_clear_headers_without_a_key
 fn cbc_partial_and_full_encryption_must_fit_the_body() {
     let short = report(&frame(0x44, METER, "7A0100200710000000"));
     assert_eq!(status(&short, "CBC encrypted block count"), Some("failed"));
+    for (config, page) in [("1005", "#page=62"), ("100710", "#page=63")] {
+        let body = format!("7A0100{config}{}", "00".repeat(16));
+        let decoded = frame(0x44, METER, &body);
+        let assessment = decoded.assess_oms_5_0_1();
+        let finding = assessment
+            .findings
+            .iter()
+            .find(|row| row.rule == "CBC encrypted block count")
+            .unwrap();
+        assert_eq!(finding.status.as_str(), "passed");
+        assert!(finding.source_url.contains(page));
+    }
     let full = format!("7A0100F00710{}", "00".repeat(16));
     assert_eq!(
         status(
@@ -230,6 +242,20 @@ fn table_42_security_depends_on_protocol_and_link() {
         status(&tls_push, "Unsolicited TLS transmission"),
         Some("failed")
     );
+    assert_eq!(
+        status(&tls_push, "Application protocol authentication"),
+        Some("failed")
+    );
+    let clear_only = report(&frame(
+        0x08,
+        METER,
+        "8A0100FF0D011703030018000000000000000000000000000000000000000000000000",
+    ));
+    assert_eq!(
+        status(&clear_only, "Unauthenticated application protocol"),
+        Some("failed")
+    );
+    assert_eq!(status(&clear_only, "CI on OMS LPWAN"), None);
     let dlms = report(&frame(0x44, METER, "7D0100000000"));
     assert_eq!(
         status(&dlms, "Application protocol encryption"),
@@ -247,6 +273,39 @@ fn clock_management_accepts_optional_gateway_fields() {
     }
     assert!(parse_sitp_clock(&[1, 50, 0, 0]).is_ok());
     assert!(parse_sitp_clock(&[1, 50, 0]).is_err());
+}
+
+#[test]
+fn clock_adjustment_limit_applies_to_relative_commands_only() {
+    for (apdu, expected) in [
+        ("013B0000", Some("passed")),
+        ("02000100", Some("passed")),
+        ("01010100", Some("failed")),
+        ("02010100", Some("failed")),
+        ("01000001", Some("failed")),
+        ("013F0000", Some("failed")),
+        ("03010203", None),
+    ] {
+        let body = format!("6C785634129315330301000000{apdu}");
+        assert_eq!(
+            status(
+                &report(&frame(0x43, GATEWAY, &body)),
+                "Clock adjustment limit"
+            ),
+            expected,
+            "{apdu}"
+        );
+    }
+    let timestamp = frame(0x44, METER, "7A01000000046D00104111");
+    let bsi = timestamp.assess_oms_with_options(OmsCaptureOptions {
+        national_profile: Some(m_bus_parser::output::OmsNationalProfile::BsiBidirectional),
+        ..Default::default()
+    });
+    assert!(bsi.findings.iter().any(|row| row.rule == "DT1!"));
+    assert!(bsi.findings.iter().all(|row| !matches!(
+        row.rule,
+        "Clock adjustment limit" | "National profile clock service"
+    )));
 }
 
 #[test]
@@ -375,4 +434,41 @@ fn profile_c_channel_request_cmac_uses_the_gateway_direction_and_meter_identity(
         Some("passed")
     );
     assert!(parse(Some([3; 16])).is_err());
+}
+
+#[test]
+fn encrypted_application_selection_checks_the_declared_payload_span_without_a_key() {
+    for (configuration, extension, remaining, expected) in [
+        ("0005", "", 1, "failed"),
+        ("1005", "", 16, "passed"),
+        ("0005", "", 0, "could_not_check"),
+        ("002A", "1001", 12, "could_not_check"),
+        ("1005", "", 17, "failed"),
+        ("2005", "", 16, "failed"),
+        ("F005", "", 32, "passed"),
+        ("F005", "", 17, "failed"),
+        ("0007", "10", 1, "failed"),
+        ("1007", "10", 16, "passed"),
+        ("1007", "5042", 16, "passed"),
+        ("1007", "5042", 17, "failed"),
+        ("1007", "50", 0, "failed"),
+        ("002A", "1001", 13, "failed"),
+        ("012A", "1001", 13, "passed"),
+        ("012A", "500142", 13, "passed"),
+        ("012A", "500142", 14, "failed"),
+        ("FF2A", "1001", 14, "passed"),
+        ("FF2A", "1001", 11, "failed"),
+        ("1001", "", 16, "could_not_check"),
+    ] {
+        let body = format!(
+            "5378563412931533030100{configuration}{extension}{}",
+            "00".repeat(remaining)
+        );
+        let result = report(&frame(0x43, GATEWAY, &body));
+        assert_eq!(
+            status(&result, "Application protocol encryption"),
+            Some(expected),
+            "{body}"
+        );
+    }
 }

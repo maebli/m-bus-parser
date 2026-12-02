@@ -216,6 +216,12 @@ fn taf7_checks_registers_and_timing_only_for_a_declared_use_case() {
         assert_eq!(outcome(&all, rule), Some("passed"), "{rule}");
     }
     assert_eq!(outcome(&all, "TAF7 measurement count"), Some("failed"));
+    let absolute = parse(
+        Some(parameters),
+        vec![at(&[0xcd, 1, 0x93, 0x13], &[4, 1, 6, 1, 2], 3)],
+        RecordAvailability::Complete,
+    );
+    assert_eq!(outcome(&absolute, "TAF7 differential base value"), None);
     let mut right_count = records();
     right_count[0].as_mut().unwrap().data = &[7, 0x41, 6, 1, 2, 3, 4, 5];
     let sized = parse(Some(parameters), right_count, RecordAvailability::Complete);
@@ -236,6 +242,31 @@ fn taf7_checks_registers_and_timing_only_for_a_declared_use_case() {
     );
     assert_eq!(
         outcome(&wrong, "TAF7 profile interval and measuring period"),
+        Some("failed")
+    );
+    for (data, expected) in [
+        (&[2, 1, 6][..], "failed"),
+        (&[3, 1, 6, 7], "failed"),
+        (&[4, 1, 6, 7, 7], "failed"),
+        (&[5, 1, 6, 7, 7, 7], "could_not_check"),
+    ] {
+        let report = parse(
+            Some(Taf7Parameters::default()),
+            vec![at(&[0xcd, 1, 0x93, 0x13], data, 3)],
+            RecordAvailability::Complete,
+        );
+        assert_eq!(outcome(&report, "TAF7 measurement count"), Some(expected));
+    }
+    let zero_nominal = parse(
+        Some(Taf7Parameters {
+            nominal_transmission_interval_ms: Some(0),
+            ..Default::default()
+        }),
+        vec![at(&[0xcd, 1, 0x93, 0x13], &[5, 1, 251, 7, 7, 7], 3)],
+        RecordAvailability::Complete,
+    );
+    assert_eq!(
+        outcome(&zero_nominal, "TAF7 measurement count"),
         Some("failed")
     );
     let no_context = parse(None, records(), RecordAvailability::Complete);
@@ -712,4 +743,33 @@ fn application_selection_checks_its_extended_parameter_and_reported_content() {
         ),
         Some("could_not_check")
     );
+}
+
+#[test]
+fn compact_profile_elements_use_the_underlying_data_points_encryption_rule() {
+    use m_bus_oms_rules::readings::RecordProtection::{Clear, Encrypted, Mixed};
+    for (vif, header, data, protection, expected) in [
+        (0x93, 0x0d, &[3, 1, 1, 42][..], Clear, Some("failed")),
+        (0x93, 0x0d, &[3, 1, 1, 42], Mixed, Some("failed")),
+        (0x93, 0x0d, &[3, 1, 1, 42], Encrypted, Some("passed")),
+        (0x93, 0x1d, &[3, 1, 1, 42], Clear, None),
+        (0xed, 0x0d, &[5, 0x13, 1, 1, 2, 3], Clear, None),
+        (0xed, 0x0d, &[5, 0x13, 1, 1, 2, 3], Encrypted, None),
+    ] {
+        let bytes = [header, vif, 0x1f];
+        let mut reading = record(&bytes, data).unwrap();
+        reading.protection = Some(protection);
+        let result = report(
+            7,
+            0x0702,
+            0x10,
+            RecordAvailability::Complete,
+            vec![Some(reading)],
+        );
+        assert_eq!(
+            outcome(&result, "Data point encryption"),
+            expected,
+            "{bytes:X?}"
+        );
+    }
 }

@@ -158,6 +158,7 @@ fn tr06_a7_decodes_the_sitp_clock_command() {
     assert_eq!(output.decode_state, "complete");
     let conformance = output.assess_oms_5_0_1();
     for (name, expected) in [
+        ("Clock adjustment limit", "passed"),
         ("SITP clock command key", "passed"),
         ("SITP clock block control", "passed"),
         ("SITP clock target time", "passed"),
@@ -171,6 +172,25 @@ fn tr06_a7_decodes_the_sitp_clock_command() {
             .unwrap();
         assert_eq!(finding.status.as_str(), expected, "{name}");
     }
+    let bsi = m_bus_parser::output::OmsCaptureOptions {
+        national_profile: Some(m_bus_parser::output::OmsNationalProfile::BsiBidirectional),
+        ..Default::default()
+    };
+    let prohibited = output.assess_oms_with_options(bsi);
+    assert!(prohibited
+        .findings
+        .iter()
+        .any(|row| row.rule == "National profile clock service"
+            && row.status.as_str() == "failed"
+            && row.reference == "Annex E, Tables E.1.3–4"));
+    let mut excessive = first.clone();
+    excessive[50] = 1;
+    let adjusted = decode_fragments(&[&excessive, &last], &options).unwrap();
+    assert!(adjusted
+        .assess_oms_5_0_1()
+        .findings
+        .iter()
+        .any(|row| row.rule == "Clock adjustment limit" && row.status.as_str() == "failed"));
     let capture_key = [0x08, 0x15, 0x47, 0x11].repeat(4).try_into().unwrap();
     output.authenticate_application(&capture_key).unwrap();
     assert!(output

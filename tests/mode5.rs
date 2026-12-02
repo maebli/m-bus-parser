@@ -91,6 +91,42 @@ mod enabled {
     }
 
     #[test]
+    fn consumption_records_must_fit_entirely_inside_the_encrypted_blocks() {
+        let block_ending_in_volume_header = "5D3CD5D1F872B2D4C1B98D6399F58A65";
+        let clear_fabrication_number = "0C7801020304";
+        let decoded = decode_hex(
+            &frame(
+                "1005",
+                &[
+                    block_ending_in_volume_header,
+                    "2A000000",
+                    "01132A",
+                    clear_fabrication_number,
+                ],
+            ),
+            &options(),
+        )
+        .unwrap();
+        let report = decoded.assess_oms_5_0_1();
+        let checks: Vec<_> = report
+            .findings
+            .iter()
+            .filter(|row| row.rule == "Data point encryption")
+            .map(|row| (row.record_number, row.status.as_str(), row.detail))
+            .collect();
+        let volume = "Annex B requires encryption for the protected tag.";
+        let fabrication = "Annex B requires this tag to be in cleartext.";
+        assert_eq!(
+            checks,
+            [
+                (Some(1), "failed", volume),
+                (Some(2), "failed", volume),
+                (Some(3), "passed", fabrication)
+            ]
+        );
+    }
+
+    #[test]
     fn plaintext_after_the_encrypted_blocks_is_not_decrypted() {
         // A second plaintext record plus filler makes the tail a full block.
         let second_record = "0CFD10214365872F2F";

@@ -125,3 +125,49 @@ fn wired_counter_increments_for_fresh_unicast_replies() {
         assert_eq!(actual, expected);
     }
 }
+
+#[test]
+fn wired_consumption_requires_protection_when_the_sender_selects_mode_five() {
+    for (mode, expected) in [(5, Some("failed")), (0, None)] {
+        let mut payload = hex::decode("72785634129315330701000000").unwrap();
+        payload[12] = mode;
+        payload.extend([1, 0x13, 42]);
+        let output = decode_bytes(&long(8, 1, &payload), &DecodeOptions::default()).unwrap();
+        let report = output.assess_oms_5_0_1();
+        let encryption = report
+            .findings
+            .iter()
+            .find(|row| row.rule == "Data point encryption");
+        assert_eq!(encryption.map(|row| row.status.as_str()), expected);
+    }
+}
+
+#[test]
+fn wired_application_selection_with_security_disabled_needs_profile_evidence() {
+    let payload = hex::decode("5378563412931533030100000000").unwrap();
+    let frame = decode_bytes(&long(0x53, 1, &payload), &DecodeOptions::default()).unwrap();
+    let report = frame.assess_oms_5_0_1();
+    assert!(report
+        .findings
+        .iter()
+        .any(|row| row.rule == "Application protocol encryption"
+            && row.status.as_str() == "could_not_check"));
+}
+
+#[test]
+fn bsi_wired_profile_excludes_clock_commands_even_when_the_offset_is_valid() {
+    use m_bus_parser::output::{OmsCaptureOptions, OmsNationalProfile};
+    let payload = hex::decode("6C78563412931533030100000001000100").unwrap();
+    let frame = decode_bytes(&long(0x53, 1, &payload), &DecodeOptions::default()).unwrap();
+    let report = frame.assess_oms_with_options(OmsCaptureOptions {
+        national_profile: Some(OmsNationalProfile::BsiBidirectional),
+        ..Default::default()
+    });
+    let rule = report
+        .findings
+        .iter()
+        .find(|row| row.rule == "National profile clock service")
+        .unwrap();
+    assert_eq!(rule.status.as_str(), "failed");
+    assert_eq!(rule.reference, "Annex E, Table E.1.4");
+}

@@ -46,6 +46,7 @@ pub struct LayerFields {
     pub authentication_type: Option<u8>,
     pub message_length: Option<u16>,
     pub reassembled: bool,
+    pub lpwan_direction: Option<crate::lpwan::LpwanDirection>,
     pub lpwan_sync: Option<bool>,
     pub radio_mode: Option<OmsRadioMode>,
     pub ell_encryption_mode: Option<u8>,
@@ -70,6 +71,7 @@ pub struct TlsFields {
     pub channel_request: bool,
     pub handshake_or_alert: bool,
     pub application: bool,
+    pub application_envelope_valid: bool,
     pub alert: bool,
     pub clear_alert: bool,
     pub hello: Option<crate::tls_hello::TlsHello>,
@@ -122,6 +124,19 @@ fn uplink_ci(ci: u8) -> Option<bool> {
         | 0xc4..=0xc5 => Some(true),
         _ => None,
     }
+}
+
+pub fn clock_adjustment_limit(time: [Option<u8>; 3]) -> RuleFinding {
+    let allowed = matches!(
+        time,
+        [Some(0..=59), Some(0), Some(0)] | [Some(0), Some(1), Some(0)]
+    );
+    finding(
+        "Clock adjustment limit",
+        ("Annex M, M.2.5", annex_m!(22, 400)),
+        Some(allowed),
+        "An add or subtract command must request a specific offset of at most one minute.",
+    )
 }
 
 impl LayerFields {

@@ -110,14 +110,50 @@ mod enabled {
                 ..session()
             };
             let clear = decode_hex_with_tls_session(&telegram, &options, &tls_session).unwrap();
-            for (frame, status) in [(locked, "could_not_check"), (clear, expected)] {
+            for (frame, encryption, status) in [
+                (locked, "could_not_check", "could_not_check"),
+                (clear, "passed", expected),
+            ] {
                 let report = frame.assess_oms_5_0_1();
+                for rule in [
+                    "Application protocol encryption",
+                    "Application protocol authentication",
+                ] {
+                    let finding = report.findings.iter().find(|row| row.rule == rule).unwrap();
+                    assert_eq!(finding.status.as_str(), encryption, "{rule}");
+                }
                 let finding = report
                     .findings
                     .iter()
                     .find(|row| row.rule == "Application selection parameters")
                     .unwrap();
                 assert_eq!(finding.status.as_str(), status);
+            }
+        }
+    }
+
+    #[test]
+    fn tls_application_encryption_checks_every_record_before_requesting_session_evidence() {
+        for (kind, length, expected) in [
+            (23, 23, "failed"),
+            (23, 24, "could_not_check"),
+            (22, 24, "failed"),
+        ] {
+            let records = format!(
+                "{}{kind:02x}0303{length:04x}{}",
+                fixtures::OPENSSL_AES128_RECORD,
+                "00".repeat(length)
+            );
+            let body = format!("089315785634123303670100ff0d01{records}");
+            let telegram = format!("{:02x}{body}", body.len() / 2);
+            let frame = decode_hex(&telegram, &DecodeOptions::default()).unwrap();
+            let report = frame.assess_oms_5_0_1();
+            for rule in [
+                "Application protocol encryption",
+                "Application protocol authentication",
+            ] {
+                let finding = report.findings.iter().find(|row| row.rule == rule).unwrap();
+                assert_eq!(finding.status.as_str(), expected, "{rule}");
             }
         }
     }

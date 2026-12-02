@@ -13,7 +13,59 @@ macro_rules! annex_f {
     };
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CiphertextCoverage {
+    Empty,
+    Full,
+    Partial,
+    InvalidLength,
+}
+
 impl LayerFields {
+    fn ciphertext_coverage(self, cf: ConfigurationField) -> Option<CiphertextCoverage> {
+        use CiphertextCoverage::{Empty, Full, InvalidLength, Partial};
+
+        let length = self.transport_body_length?;
+        let mode = cf.security_mode().to_bits();
+        let lower = cf.mode_specific_lower();
+        let fixed_overhead = match mode {
+            5 => 0,
+            7 => 1,
+            10 => 2 + 4 + 8,
+            _ => return None,
+        };
+        let Some(after_overhead) = length.checked_sub(fixed_overhead) else {
+            return Some(InvalidLength);
+        };
+        let key_version_length = if mode == 5 {
+            0
+        } else {
+            usize::from(self.configuration_extension? & 0x40 != 0)
+        };
+        let Some(available) = after_overhead.checked_sub(key_version_length) else {
+            return Some(InvalidLength);
+        };
+        let encrypted = if mode == 10 {
+            if lower == 0xff {
+                available
+            } else {
+                usize::from(lower)
+            }
+        } else {
+            match lower >> 4 {
+                15 if !available.is_multiple_of(16) => return Some(InvalidLength),
+                15 => available,
+                blocks => usize::from(blocks) * 16,
+            }
+        };
+        Some(match encrypted.cmp(&available) {
+            core::cmp::Ordering::Less => Partial,
+            core::cmp::Ordering::Equal if available == 0 => Empty,
+            core::cmp::Ordering::Equal => Full,
+            core::cmp::Ordering::Greater => InvalidLength,
+        })
+    }
+
     pub(super) fn afl_present(self) -> Option<bool> {
         if self.authentication_type.is_some() || self.outer_ci == Some(0x90) || self.reassembled {
             Some(true)
@@ -113,6 +165,13 @@ impl LayerFields {
             },
         );
         let protected = mode.map(|mode| mode > 0);
+        let tls_protection = self.tls.and_then(|tls| {
+            if tls.application_envelope_valid {
+                self.mac_verified.then_some(true)
+            } else {
+                Some(false)
+            }
+        });
         let authentication = match mode {
             Some(7) => self
                 .authentication_type
@@ -121,7 +180,8 @@ impl LayerFields {
             Some(10) => self
                 .configuration_extension
                 .map(|ext| ext & 0x0300 == 0x0100),
-            Some(13) => self.tls.map(|tls| tls.application),
+            Some(13) if clear => self.tls.map(|tls| tls.application),
+            Some(13) => tls_protection,
             _ => self
                 .authentication_type
                 .map(|at| at != 0)
@@ -130,12 +190,25 @@ impl LayerFields {
         if mandatory || application_security_allowed {
             let enabled = protected == Some(true)
                 || (self.lpwan_sync.is_none() && matches!(link, Link::Wireless(_)));
+            let covered = match mode {
+                Some(0) => Some(false),
+                Some(13) => tls_protection,
+                _ => configuration
+                    .and_then(|cf| self.ciphertext_coverage(cf))
+                    .and_then(|coverage| match coverage {
+                        CiphertextCoverage::Empty => None,
+                        CiphertextCoverage::Full => Some(true),
+                        CiphertextCoverage::Partial | CiphertextCoverage::InvalidLength => {
+                            Some(false)
+                        }
+                    }),
+            };
             findings.push(finding("Application protocol encryption", reference,
-                protected.filter(|value| *value || (enabled && !application_security_allowed)),
+                covered.filter(|value| *value || (enabled && !application_security_allowed)),
                 if application_security_allowed {
                     "This protocol permits application-specific encryption. Clear transport requires evidence from that application."
                 } else {
-                    "This application protocol requires a nonzero security mode when communication security is enabled."
+                    "The declared encryption must cover the application payload when communication security is enabled."
                 }));
             if mode != Some(5) {
                 findings.push(finding("Application protocol authentication", reference,
@@ -296,19 +369,12 @@ impl LayerFields {
         if matches!(mode, 5 | 7) {
             findings.push(finding("CBC encrypted block count",
                 ("§7.2.4.3–4", if mode == 5 { primary!(62, 257) } else { primary!(63, 573) }),
-                self.transport_body_length.map(|length| length.checked_sub(usize::from(mode == 7)).is_some_and(|available| {
-                    let blocks = lower >> 4;
-                    if blocks == 15 { available % 16 == 0 } else { usize::from(blocks) * 16 <= available }
-                })), "The declared CBC blocks must fit the payload. Full encryption requires a whole number of blocks."));
+                self.ciphertext_coverage(cf).map(|coverage| coverage != CiphertextCoverage::InvalidLength),
+                "The declared CBC blocks must fit the payload. Full encryption requires a whole number of blocks."));
         }
         if mode == 10 {
-            let room = self.transport_body_length.zip(ext).map(|(length, ext)| {
-                let overhead = 2 + usize::from(ext & 0x40 != 0) + 4 + 8;
-                length
-                    .checked_sub(overhead)
-                    .is_some_and(|available| lower == 0xff || usize::from(lower) <= available)
-            });
-            findings.push(finding("CCM encrypted byte count", ("§7.2.4.5, Tables 22–23", primary!(64, 670)), room,
+            findings.push(finding("CCM encrypted byte count", ("§7.2.4.5, Tables 22–23", primary!(64, 670)),
+                self.ciphertext_coverage(cf).map(|coverage| coverage != CiphertextCoverage::InvalidLength),
                 "The counter, optional key version, declared ciphertext and eight-byte tag must fit the transport body."));
         }
         if mode == 13 {

@@ -68,3 +68,98 @@ fn format_a_block_crcs_are_checked_when_present() {
         "passed"
     );
 }
+
+#[test]
+fn meter_tag_verdict_uses_the_meter_assignment_and_record_context() {
+    for (telegram, expected) in [
+        ("114493157856341233027A0100000001132A", "failed"),
+        ("114493157856341233037A0100000001132A", "passed"),
+        (
+            "134493157856341233077A0100000082046C8111",
+            "could_not_check",
+        ),
+    ] {
+        let output = report(telegram);
+        let tag = finding(&output, "Tag for device type");
+        assert_eq!(tag["status"], expected, "{telegram}");
+        assert_eq!(tag["record_number"], 1);
+    }
+}
+
+#[test]
+fn device_type_verdict_distinguishes_sender_and_application_addresses() {
+    for (telegram, device, separate_sender) in [
+        (
+            "114493157856341233017A0100000001132A",
+            "not_applicable",
+            None,
+        ),
+        ("114493157856341233407A0100000001132A", "failed", None),
+        ("115393157856341233FF7A0100000001132A", "failed", None),
+        (
+            "195393157856341233FF5B78563412931533070100000001032A",
+            "passed",
+            Some("failed"),
+        ),
+        (
+            "195393157856341233315B78563412931533FF0100000001032A",
+            "not_applicable",
+            Some("passed"),
+        ),
+        (
+            "195393157856341233315B78563412931533400100000001032A",
+            "failed",
+            Some("passed"),
+        ),
+        (
+            "194493157856341233377278563412931533FF0100000001132A",
+            "failed",
+            Some("passed"),
+        ),
+    ] {
+        let output = report(telegram);
+        assert_eq!(
+            finding(&output, "Device type in scope")["status"],
+            device,
+            "{telegram}"
+        );
+        let sender = output["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["rule"] == "Wireless sender device type");
+        assert_eq!(
+            sender.and_then(|row| row["status"].as_str()),
+            separate_sender,
+            "{telegram}"
+        );
+    }
+}
+
+#[test]
+fn unmapped_readings_can_prove_a_duplicate_without_a_tag_name() {
+    for (records, duplicate) in [
+        ("01FD630101FD6302", true),
+        ("01FD630102FD630200", true),
+        ("01FD630111FD6302", false),
+        ("01FD630141FD6302", false),
+        ("01FD630101FD6402", false),
+        ("8100FD6301818000FD6302", true),
+        ("01FD63018100FD6302", false),
+        ("8110FD63018120FD6302", false),
+        ("01FD63018140FD6302", false),
+    ] {
+        let body = format!("4493157856341233077A01000000{records}");
+        let output = report(&format!("{:02X}{body}", body.len() / 2));
+        let repeated = output["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["rule"] == "Duplicate M-Bus data point");
+        assert_eq!(
+            repeated.map(|row| (row["status"].as_str(), row["record_number"].as_u64())),
+            duplicate.then_some((Some("failed"), Some(2))),
+            "{records}"
+        );
+    }
+}
