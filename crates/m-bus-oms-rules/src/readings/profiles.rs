@@ -223,10 +223,16 @@ impl Profiles {
             if control >> 6 != 0 && terminal {
                 self.differential.push((n, register(base_vib)));
             }
+            let nominal = parameters.nominal_transmission_interval_ms;
+            let valid_count = if count <= 2 || nominal == Some(0) {
+                Some(false)
+            } else {
+                interval.zip(nominal).map(|(spacing, nominal)| {
+                    (count as u128 - 2) * u128::from(spacing) == 3 * u128::from(nominal)
+                })
+            };
             results.push(check("TAF7 measurement count", "Annex R, R.2.3 equation 6", annex_r!(11, 430),
-                interval.zip(parameters.nominal_transmission_interval_ms).map(|(spacing, nominal)| {
-                    nominal != 0 && (count as u128) * u128::from(spacing) == 3 * u128::from(nominal) + 2 * u128::from(spacing)
-                }), "The encoded number of profile values must equal three nominal transmission intervals divided by the profile interval, plus two.", Some(n)));
+                valid_count, "The encoded number of profile values must equal three nominal transmission intervals divided by the profile interval, plus two.", Some(n)));
             results.push(check(
                 "TAF7 profile interval and acceptance window",
                 "Annex R, R.2.3 equation 2",

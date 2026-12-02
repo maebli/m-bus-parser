@@ -408,6 +408,7 @@ impl DecodedOutput {
                 .and_then(|byte| u8::from_str_radix(byte, 16).ok())
                 .map(|byte| byte >> 5),
             security_counter: self.security.message_counter,
+            lpwan_direction: lpwan::direction(self),
             lpwan_sync: self.lpwan.as_ref().and_then(|mac| {
                 mac.llc
                     .as_ref()
@@ -1652,7 +1653,8 @@ fn build_output(
     if matches!(
         frame.kind.as_str(),
         "wireless" | "long" | "control" | "application_layer"
-    ) {
+    ) || protocol == "oms_lpwan"
+    {
         transport.outer_ci = payload.and_then(|data| data.first().copied());
         if let (
             Some(bytes),

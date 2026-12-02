@@ -1,5 +1,25 @@
 use super::*;
-use m_bus_oms_rules::lpwan::LpwanHeader;
+use m_bus_oms_rules::lpwan::{LpwanDirection, LpwanHeader};
+
+pub(super) fn direction(frame: &DecodedOutput) -> Option<LpwanDirection> {
+    if let Some(mac) = &frame.lpwan {
+        return Some(LpwanDirection::from_header(mac.header));
+    }
+    if frame.protocol != "oms_lpwan" {
+        return None;
+    }
+    let mut directions = frame.raw.fragment_frames_hex.iter().map(|hex| {
+        hex.get(..2)
+            .and_then(|byte| u8::from_str_radix(byte, 16).ok())
+            .map_or(LpwanDirection::Unknown, LpwanDirection::from_header)
+    });
+    let first = directions.next().unwrap_or(LpwanDirection::Unknown);
+    Some(if directions.all(|direction| direction == first) {
+        first
+    } else {
+        LpwanDirection::Unknown
+    })
+}
 
 pub(super) fn decode(
     frame: &[u8],

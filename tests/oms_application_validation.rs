@@ -244,6 +244,31 @@ fn taf7_checks_registers_and_timing_only_for_a_declared_use_case() {
         outcome(&wrong, "TAF7 profile interval and measuring period"),
         Some("failed")
     );
+    for (data, expected) in [
+        (&[2, 1, 6][..], "failed"),
+        (&[3, 1, 6, 7], "failed"),
+        (&[4, 1, 6, 7, 7], "failed"),
+        (&[5, 1, 6, 7, 7, 7], "could_not_check"),
+    ] {
+        let report = parse(
+            Some(Taf7Parameters::default()),
+            vec![at(&[0xcd, 1, 0x93, 0x13], data, 3)],
+            RecordAvailability::Complete,
+        );
+        assert_eq!(outcome(&report, "TAF7 measurement count"), Some(expected));
+    }
+    let zero_nominal = parse(
+        Some(Taf7Parameters {
+            nominal_transmission_interval_ms: Some(0),
+            ..Default::default()
+        }),
+        vec![at(&[0xcd, 1, 0x93, 0x13], &[5, 1, 251, 7, 7, 7], 3)],
+        RecordAvailability::Complete,
+    );
+    assert_eq!(
+        outcome(&zero_nominal, "TAF7 measurement count"),
+        Some("failed")
+    );
     let no_context = parse(None, records(), RecordAvailability::Complete);
     assert_eq!(outcome(&no_context, "TAF7 profile direction"), None);
     let encrypted = parse(

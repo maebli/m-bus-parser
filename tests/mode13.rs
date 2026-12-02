@@ -115,11 +115,13 @@ mod enabled {
                 (clear, "passed", expected),
             ] {
                 let report = frame.assess_oms_5_0_1();
-                assert!(report
-                    .findings
-                    .iter()
-                    .any(|row| row.rule == "Application protocol encryption"
-                        && row.status.as_str() == encryption));
+                for rule in [
+                    "Application protocol encryption",
+                    "Application protocol authentication",
+                ] {
+                    let finding = report.findings.iter().find(|row| row.rule == rule).unwrap();
+                    assert_eq!(finding.status.as_str(), encryption, "{rule}");
+                }
                 let finding = report
                     .findings
                     .iter()
@@ -146,12 +148,13 @@ mod enabled {
             let telegram = format!("{:02x}{body}", body.len() / 2);
             let frame = decode_hex(&telegram, &DecodeOptions::default()).unwrap();
             let report = frame.assess_oms_5_0_1();
-            let finding = report
-                .findings
-                .iter()
-                .find(|row| row.rule == "Application protocol encryption")
-                .unwrap();
-            assert_eq!(finding.status.as_str(), expected);
+            for rule in [
+                "Application protocol encryption",
+                "Application protocol authentication",
+            ] {
+                let finding = report.findings.iter().find(|row| row.rule == rule).unwrap();
+                assert_eq!(finding.status.as_str(), expected, "{rule}");
+            }
         }
     }
 

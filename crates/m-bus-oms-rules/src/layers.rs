@@ -46,6 +46,7 @@ pub struct LayerFields {
     pub authentication_type: Option<u8>,
     pub message_length: Option<u16>,
     pub reassembled: bool,
+    pub lpwan_direction: Option<crate::lpwan::LpwanDirection>,
     pub lpwan_sync: Option<bool>,
     pub radio_mode: Option<OmsRadioMode>,
     pub ell_encryption_mode: Option<u8>,

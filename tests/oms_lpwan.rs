@@ -80,6 +80,61 @@ fn packet(body: &[u8]) -> Vec<u8> {
 }
 
 #[test]
+fn lpwan_checks_table_one_restrictions_and_mac_direction() {
+    let status = |mac, ci, rule| {
+        let bytes = packet(&[mac, 0x10, ci, 0]);
+        let frame = m_bus_parser::decode_bytes(&bytes, &DecodeOptions::default()).unwrap();
+        frame
+            .assess_oms_5_0_1()
+            .findings
+            .into_iter()
+            .find(|f| f.rule == rule)
+            .map(|f| f.status.as_str())
+    };
+    for ci in [
+        0x50, 0x51, 0x52, 0x54, 0x70, 0x71, 0xb8, 0xbb, 0xbd, 0xbe, 0xbf, 0xcf,
+    ] {
+        assert_eq!(status(0, ci, "CI on OMS LPWAN"), Some("failed"), "{ci:02x}");
+    }
+    assert_eq!(status(0, 0x66, "CI on OMS LPWAN"), Some("passed"));
+    assert_eq!(status(0, 0x58, "CI on OMS LPWAN"), None);
+    for (mac, ci, expected) in [
+        (0, 0x66, "passed"),
+        (0, 0x54, "failed"),
+        (12, 0x66, "failed"),
+        (13, 0x54, "passed"),
+        (3, 0x66, "could_not_check"),
+    ] {
+        assert_eq!(status(mac, ci, "CI transmission direction"), Some(expected));
+    }
+}
+
+#[test]
+fn reassembled_lpwan_checks_the_application_ci_and_fragment_direction() {
+    let fragment = |mac, id, flags, payload| {
+        let mut body = vec![mac, 0x17, 0x08];
+        for _ in 0..2 {
+            body.extend([0x93, 0x15, 0x78, 0x56, 0x34, 0x12, 0x33, 0x03]);
+        }
+        body.extend([0x90, 2, id, flags, payload]);
+        packet(&body)
+    };
+    let first = fragment(0, 1, 0x40, 0x70);
+    for (last_mac, expected) in [(0, "passed"), (12, "could_not_check")] {
+        let last = fragment(last_mac, 2, 0, 0x03);
+        let output = m_bus_parser::decode_fragments(&[&first, &last], &Default::default()).unwrap();
+        let report = output.assess_oms_5_0_1();
+        for (rule, status) in [
+            ("CI on OMS LPWAN", "failed"),
+            ("CI transmission direction", expected),
+        ] {
+            let finding = report.findings.iter().find(|f| f.rule == rule).unwrap();
+            assert_eq!(finding.status.as_str(), status, "{rule}");
+        }
+    }
+}
+
+#[test]
 fn mac_fields_and_llc_flags_reject_invalid_values() {
     for (data, rule) in [
         (&[0x49, 2][..], "LPWAN MAC acknowledge access"),

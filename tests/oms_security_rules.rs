@@ -242,6 +242,20 @@ fn table_42_security_depends_on_protocol_and_link() {
         status(&tls_push, "Unsolicited TLS transmission"),
         Some("failed")
     );
+    assert_eq!(
+        status(&tls_push, "Application protocol authentication"),
+        Some("failed")
+    );
+    let clear_only = report(&frame(
+        0x08,
+        METER,
+        "8A0100FF0D011703030018000000000000000000000000000000000000000000000000",
+    ));
+    assert_eq!(
+        status(&clear_only, "Unauthenticated application protocol"),
+        Some("failed")
+    );
+    assert_eq!(status(&clear_only, "CI on OMS LPWAN"), None);
     let dlms = report(&frame(0x44, METER, "7D0100000000"));
     assert_eq!(
         status(&dlms, "Application protocol encryption"),
