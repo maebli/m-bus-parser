@@ -423,6 +423,9 @@ impl DecodedOutput {
                         || has("change_cipher_spec")
                         || has("alert"),
                     application: has("application_data"),
+                    application_envelope_valid: tls.records.iter().all(|record| {
+                        record.content_type == "application_data" && record.length >= 24
+                    }),
                     alert: has("alert"),
                     clear_alert: tls
                         .records

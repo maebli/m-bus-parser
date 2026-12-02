@@ -70,6 +70,7 @@ pub struct TlsFields {
     pub channel_request: bool,
     pub handshake_or_alert: bool,
     pub application: bool,
+    pub application_envelope_valid: bool,
     pub alert: bool,
     pub clear_alert: bool,
     pub hello: Option<crate::tls_hello::TlsHello>,

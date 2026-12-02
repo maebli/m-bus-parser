@@ -184,7 +184,13 @@ impl LayerFields {
                 || (self.lpwan_sync.is_none() && matches!(link, Link::Wireless(_)));
             let covered = match mode {
                 Some(0) => Some(false),
-                Some(13) => self.tls.map(|tls| tls.application),
+                Some(13) => self.tls.and_then(|tls| {
+                    if tls.application_envelope_valid {
+                        self.mac_verified.then_some(true)
+                    } else {
+                        Some(false)
+                    }
+                }),
                 _ => configuration
                     .and_then(|cf| self.ciphertext_coverage(cf))
                     .and_then(|coverage| match coverage {
