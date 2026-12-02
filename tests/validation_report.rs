@@ -144,6 +144,10 @@ fn unmapped_readings_can_prove_a_duplicate_without_a_tag_name() {
         ("01FD630111FD6302", false),
         ("01FD630141FD6302", false),
         ("01FD630101FD6402", false),
+        ("8100FD6301818000FD6302", true),
+        ("01FD63018100FD6302", false),
+        ("8110FD63018120FD6302", false),
+        ("01FD63018140FD6302", false),
     ] {
         let body = format!("4493157856341233077A01000000{records}");
         let output = report(&format!("{:02X}{body}", body.len() / 2));

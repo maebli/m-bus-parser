@@ -126,6 +126,16 @@ pub struct Reading<H> {
 }
 
 #[derive(Eq, PartialEq, Ord, PartialOrd)]
+struct UnmappedDataPoint {
+    function: u8,
+    tariff: u64,
+    subunit: u64,
+    storage: u64,
+    final_zero_dife: bool,
+    value_information: Vec<u8>,
+}
+
+#[derive(Eq, PartialEq, Ord, PartialOrd)]
 struct MaximumPowerRegister {
     export: bool,
     recent: bool,
@@ -155,7 +165,7 @@ pub(super) struct Readings {
     range_encodings: BTreeSet<(u8, u64, u64, u64)>,
     pub(super) taf7: Option<Taf7Parameters>,
     first_duplicate: Option<usize>,
-    unmapped_headers: BTreeSet<(u8, Vec<u8>)>,
+    unmapped_points: BTreeSet<UnmappedDataPoint>,
     unknown: Option<usize>,
 }
 
@@ -200,21 +210,28 @@ impl Readings {
             return;
         }
         self.observe_descriptors(&reading, dib, vib, device, n, results);
-        let historical_date =
-            self.ranges
-                .observe_date(&reading, vib, dif, end > 0 && header[end] == 0);
+        let function = (dif >> 4) & 3;
+        let final_zero_dife = dib[1..].last() == Some(&0);
+        let historical_date = self
+            .ranges
+            .observe_date(&reading, vib, dif, final_zero_dife);
         let Some(tag) = identify(
             vib,
             reading.tariff,
-            (dif >> 4) & 3,
+            function,
             reading.storage,
-            end > 0 && header[end] == 0,
+            final_zero_dife,
             coding,
         ) else {
             if !vib.is_empty()
-                && !self
-                    .unmapped_headers
-                    .insert((dif >> 4, header[1..].to_vec()))
+                && !self.unmapped_points.insert(UnmappedDataPoint {
+                    function,
+                    tariff: reading.tariff,
+                    subunit: reading.subunit,
+                    storage: reading.storage,
+                    final_zero_dife,
+                    value_information: vib.to_vec(),
+                })
             {
                 results.push(RuleFinding {
                     rule: "Duplicate M-Bus data point",
