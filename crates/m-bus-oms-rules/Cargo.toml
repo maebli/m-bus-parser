@@ -1,6 +1,6 @@
 [package]
 name = "m-bus-oms-rules"
-version = "0.7.4"
+version = "0.8.0"
 edition = "2024"
 description = "OMS telegram rule checks for M-Bus"
 license = "MIT"
@@ -11,6 +11,6 @@ dlms = ["dep:m-bus-application-layer"]
 serde = ["dep:serde"]
 
 [dependencies]
-m-bus-application-layer = { version = "0.7.4", path = "../m-bus-application-layer", optional = true, features = ["dlms-cosem"] }
-m-bus-core = { version = "0.7.4", path = "../m-bus-core" }
+m-bus-application-layer = { version = "0.8.0", path = "../m-bus-application-layer", optional = true, features = ["dlms-cosem"] }
+m-bus-core = { version = "0.8.0", path = "../m-bus-core" }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"], optional = true }

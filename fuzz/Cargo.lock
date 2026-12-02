@@ -480,7 +480,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "m-bus-application-layer"
-version = "0.7.4"
+version = "0.8.0"
 dependencies = [
  "bitflags",
  "m-bus-core",
@@ -489,7 +489,7 @@ dependencies = [
 
 [[package]]
 name = "m-bus-core"
-version = "0.7.4"
+version = "0.8.0"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -502,7 +502,7 @@ dependencies = [
 
 [[package]]
 name = "m-bus-manufacturer"
-version = "0.7.4"
+version = "0.8.0"
 dependencies = [
  "m-bus-application-layer",
  "m-bus-core",
@@ -510,7 +510,7 @@ dependencies = [
 
 [[package]]
 name = "m-bus-oms-rules"
-version = "0.7.4"
+version = "0.8.0"
 dependencies = [
  "m-bus-core",
  "serde",
@@ -518,7 +518,7 @@ dependencies = [
 
 [[package]]
 name = "m-bus-parser"
-version = "0.7.4"
+version = "0.8.0"
 dependencies = [
  "aes-kw",
  "bindgen",
@@ -887,7 +887,7 @@ dependencies = [
 
 [[package]]
 name = "wired-mbus-link-layer"
-version = "0.7.4"
+version = "0.8.0"
 dependencies = [
  "m-bus-core",
  "serde",
@@ -895,7 +895,7 @@ dependencies = [
 
 [[package]]
 name = "wireless-mbus-link-layer"
-version = "0.7.4"
+version = "0.8.0"
 dependencies = [
  "crc16",
  "m-bus-core",
