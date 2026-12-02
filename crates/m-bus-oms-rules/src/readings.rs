@@ -279,25 +279,34 @@ impl Readings {
             device @ (0x02..=0x04 | 0x06..=0x08 | 0x0a..=0x0d | 0x15..=0x16 | 0x20..=0x21),
         ) = device.filter(|_| reading.subunit == 0)
         {
-            let applicable = tag
-                .0
-                .split(" / ")
-                .filter_map(|name| meter_tag(name, device))
-                .any(|listed| listed);
+            let mut assignments = tag.0.split(" / ").map(|name| meter_tag(name, device));
+            let (status, detail) = if assignments.clone().any(|listed| listed == Some(true)) {
+                (
+                    RuleStatus::Passed,
+                    "The tag is listed for this device type.",
+                )
+            } else if historical_date {
+                (
+                    RuleStatus::CouldNotCheck,
+                    "The record can also be a date for a historical reading.",
+                )
+            } else if assignments.all(|listed| listed == Some(false)) {
+                (
+                    RuleStatus::Failed,
+                    "Annex B does not assign the transmitted tag to this device type.",
+                )
+            } else {
+                (
+                    RuleStatus::CouldNotCheck,
+                    "The meter assignment for a candidate tag is unknown.",
+                )
+            };
             results.push(RuleFinding {
                 rule: "Tag for device type",
                 reference: "Annex B, MB-Data-Tags",
                 source_url: crate::sources::tag_page(tag.0),
-                status: if applicable {
-                    RuleStatus::Passed
-                } else {
-                    RuleStatus::NotApplicable
-                },
-                detail: if applicable {
-                    "The tag is listed for this device type."
-                } else {
-                    "The Annex B meter column does not assign this tag to the device type."
-                },
+                status,
+                detail,
                 record_number: Some(n),
             });
         }
