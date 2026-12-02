@@ -120,50 +120,25 @@ impl LayerFields {
             results.push(finding("RF adapter application address", ("§3.1.3.4", primary!(32, 498)),
                 self.tpl_present.map(|present| present && !self.short_tpl), "Application messages sent through an external meter-side RF adapter require the application address in a long TPL header."));
         }
+        if let Some(sender) = self.wireless_sender_type
+            && Some(sender) != self.device_type
+        {
+            results.push(device_type_finding(
+                "Wireless sender device type",
+                sender,
+                true,
+            ));
+        }
         if let Some(device) = self.device_type {
             let from_device =
                 direction.or_else(|| self.application_ci.or(self.outer_ci).and_then(uplink_ci));
-            let (status, source_url, detail) = match device {
-                0x00
-                | 0x02..=0x04
-                | 0x06..=0x08
-                | 0x0a..=0x0d
-                | 0x15..=0x16
-                | 0x18
-                | 0x1a
-                | 0x1d..=0x21
-                | 0x25
-                | 0x28
-                | 0x31..=0x33
-                | 0x36..=0x38 => (
-                    RuleStatus::Passed,
-                    primary!(27, 86),
-                    "The device type is covered by the specification.",
-                ),
-                0x40..=0xfe if from_device == Some(true) => (
-                    RuleStatus::Failed,
-                    primary!(28, 86),
-                    "The device reports a type code reserved by OMS.",
-                ),
-                0xff if from_device == Some(true) => (
-                    RuleStatus::Failed,
-                    primary!(28, 86),
-                    "The device reports the search wildcard as its own type.",
-                ),
-                _ => (
-                    RuleStatus::NotApplicable,
-                    primary!(28, 86),
-                    "Table 4 device types fall outside OMS conformance testing.",
-                ),
-            };
-            results.push(RuleFinding {
-                rule: "Device type in scope",
-                reference: "§2.3, Tables 2–4",
-                source_url,
-                status,
-                detail,
-                record_number: None,
-            });
+            let identifies_sender =
+                self.wireless_sender_type == Some(device) || from_device == Some(true);
+            results.push(device_type_finding(
+                "Device type in scope",
+                device,
+                identifies_sender,
+            ));
         }
     }
 
@@ -178,5 +153,49 @@ impl LayerFields {
                 ));
             }
         }
+    }
+}
+
+fn device_type_finding(rule: &'static str, device: u8, identifies_sender: bool) -> RuleFinding {
+    let (status, source_url, detail) = match device {
+        0x00
+        | 0x02..=0x04
+        | 0x06..=0x08
+        | 0x0a..=0x0d
+        | 0x15..=0x16
+        | 0x18
+        | 0x1a
+        | 0x1d..=0x21
+        | 0x25
+        | 0x28
+        | 0x31..=0x33
+        | 0x36..=0x38 => (
+            RuleStatus::Passed,
+            primary!(27, 86),
+            "The device type is covered by the specification.",
+        ),
+        0x40..=0xfe => (
+            RuleStatus::Failed,
+            primary!(28, 86),
+            "The address uses a device type code reserved by OMS.",
+        ),
+        0xff if identifies_sender => (
+            RuleStatus::Failed,
+            primary!(28, 86),
+            "The device reports the search wildcard as its own type.",
+        ),
+        _ => (
+            RuleStatus::NotApplicable,
+            primary!(28, 86),
+            "Table 4 device types fall outside OMS conformance testing.",
+        ),
+    };
+    RuleFinding {
+        rule,
+        reference: "§2.3, Tables 2–4",
+        source_url,
+        status,
+        detail,
+        record_number: None,
     }
 }

@@ -337,13 +337,19 @@ impl DecodedOutput {
                 .identity
                 .as_ref()
                 .and_then(|id| id.device_type_code),
-            wireless_sender_type: self
-                .meter
-                .identity
-                .iter()
-                .chain(&self.meter.alternate_identities)
-                .find(|id| id.source == "link.wireless")
-                .and_then(|id| id.device_type_code),
+            wireless_sender_type: if let Some(mac) = &self.lpwan {
+                mac.llc
+                    .as_ref()
+                    .and_then(|llc| llc.sender)
+                    .map(|address| address[7])
+            } else {
+                self.meter
+                    .identity
+                    .iter()
+                    .chain(&self.meter.alternate_identities)
+                    .find(|id| id.source == "link.wireless")
+                    .and_then(|id| id.device_type_code)
+            },
             wireless_receiver_type: transport
                 .ell
                 .as_ref()

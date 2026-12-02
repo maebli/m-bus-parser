@@ -155,6 +155,7 @@ pub(super) struct Readings {
     range_encodings: BTreeSet<(u8, u64, u64, u64)>,
     pub(super) taf7: Option<Taf7Parameters>,
     first_duplicate: Option<usize>,
+    unmapped_headers: BTreeSet<(u8, Vec<u8>)>,
     unknown: Option<usize>,
 }
 
@@ -210,6 +211,20 @@ impl Readings {
             end > 0 && header[end] == 0,
             coding,
         ) else {
+            if !vib.is_empty()
+                && !self
+                    .unmapped_headers
+                    .insert((dif >> 4, header[1..].to_vec()))
+            {
+                results.push(RuleFinding {
+                    rule: "Duplicate M-Bus data point",
+                    reference: "§8.4.4",
+                    source_url: primary!(75, 148),
+                    status: RuleStatus::Failed,
+                    detail: "An earlier record has the same function, address and value information.",
+                    record_number: Some(n),
+                });
+            }
             if !historical_date {
                 self.unknown.get_or_insert(n);
             }

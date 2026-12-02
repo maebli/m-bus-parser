@@ -212,3 +212,30 @@ fn authenticated_command_exchange_checks_counters_and_block_ids() {
         .iter()
         .any(|f| f.rule == "LPWAN MAC block protection" && f.status.as_str() == "failed"));
 }
+
+#[test]
+fn downlink_checks_the_llc_sender_independently_of_the_receiver() {
+    for (flags, addresses, expected_sender, expected_device) in [
+        (
+            0x06,
+            "A73D7856341215FFA73D112233441507",
+            Some("failed"),
+            "passed",
+        ),
+        (0x04, "A73D1122334415FF", None, "not_applicable"),
+    ] {
+        let mut bytes = vec![0x0d, flags];
+        bytes.extend(hex::decode(addresses).unwrap());
+        let frame = m_bus_parser::decode_bytes(&packet(&bytes), &DecodeOptions::default()).unwrap();
+        let report = frame.assess_oms_5_0_1();
+        let status = |name| {
+            report
+                .findings
+                .iter()
+                .find(|row| row.rule == name)
+                .map(|row| row.status.as_str())
+        };
+        assert_eq!(status("Wireless sender device type"), expected_sender);
+        assert_eq!(status("Device type in scope"), Some(expected_device));
+    }
+}
