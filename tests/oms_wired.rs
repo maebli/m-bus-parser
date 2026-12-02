@@ -125,3 +125,19 @@ fn wired_counter_increments_for_fresh_unicast_replies() {
         assert_eq!(actual, expected);
     }
 }
+
+#[test]
+fn wired_consumption_requires_protection_when_the_sender_selects_mode_five() {
+    for (mode, expected) in [(5, Some("failed")), (0, None)] {
+        let mut payload = hex::decode("72785634129315330701000000").unwrap();
+        payload[12] = mode;
+        payload.extend([1, 0x13, 42]);
+        let output = decode_bytes(&long(8, 1, &payload), &DecodeOptions::default()).unwrap();
+        let report = output.assess_oms_5_0_1();
+        let encryption = report
+            .findings
+            .iter()
+            .find(|row| row.rule == "Data point encryption");
+        assert_eq!(encryption.map(|row| row.status.as_str()), expected);
+    }
+}

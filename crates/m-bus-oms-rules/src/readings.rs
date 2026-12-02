@@ -115,6 +115,64 @@ fn encryption_required(tag: &str) -> Option<bool> {
     }
 }
 
+fn check_tag_encryption(
+    tag: &'static str,
+    protection: Option<RecordProtection>,
+    n: usize,
+    results: &mut Vec<RuleFinding>,
+) {
+    let Some(protection) = protection else { return };
+    let mut accepted = false;
+    let mut rejected = false;
+    let mut requirement = None;
+    for candidate in tag.split(" / ") {
+        let Some(encrypted) = encryption_required(candidate) else {
+            accepted = true;
+            continue;
+        };
+        let expected = if encrypted {
+            RecordProtection::Encrypted
+        } else {
+            RecordProtection::Clear
+        };
+        requirement = Some(expected);
+        if protection == expected {
+            accepted = true;
+        } else {
+            rejected = true;
+        }
+    }
+    let Some(required) = requirement else { return };
+    let (status, detail) = if accepted && rejected {
+        (
+            RuleStatus::CouldNotCheck,
+            "The candidate tags have different protection requirements for these bytes.",
+        )
+    } else {
+        let detail = if required == RecordProtection::Encrypted {
+            "Annex B requires encryption for the protected tag."
+        } else {
+            "Annex B requires this tag to be in cleartext."
+        };
+        (
+            if rejected {
+                RuleStatus::Failed
+            } else {
+                RuleStatus::Passed
+            },
+            detail,
+        )
+    };
+    results.push(RuleFinding {
+        rule: "Data point encryption",
+        reference: "§9.1 / Annex B.2",
+        source_url: crate::sources::tag_page(tag),
+        status,
+        detail,
+        record_number: Some(n),
+    });
+}
+
 pub struct Reading<H> {
     pub protection: Option<RecordProtection>,
     pub header: H,
@@ -251,46 +309,7 @@ impl Readings {
         if valid {
             self.ranges.observe(tag.0, &reading, vib, n);
         }
-        if let Some(protection) = reading.protection {
-            let mut requires_clear = false;
-            let mut requires_encrypted = false;
-            let mut optional = false;
-            for candidate in tag.0.split(" / ") {
-                match encryption_required(candidate) {
-                    Some(true) => requires_encrypted = true,
-                    Some(false) => requires_clear = true,
-                    None => optional = true,
-                }
-            }
-            if requires_clear || requires_encrypted {
-                let accepted = optional
-                    || requires_encrypted && protection == RecordProtection::Encrypted
-                    || requires_clear && protection == RecordProtection::Clear;
-                let rejected = requires_clear && protection != RecordProtection::Clear
-                    || requires_encrypted && protection != RecordProtection::Encrypted;
-                let ambiguous = accepted && rejected;
-                results.push(RuleFinding {
-                    rule: "Data point encryption",
-                    reference: "§9.1 / Annex B.2",
-                    source_url: crate::sources::tag_page(tag.0),
-                    status: if ambiguous {
-                        RuleStatus::CouldNotCheck
-                    } else if rejected {
-                        RuleStatus::Failed
-                    } else {
-                        RuleStatus::Passed
-                    },
-                    detail: if ambiguous {
-                        "The candidate tags have different protection requirements for these bytes."
-                    } else if requires_encrypted {
-                        "Annex B requires encryption for the protected tag."
-                    } else {
-                        "Annex B requires this tag to be in cleartext."
-                    },
-                    record_number: Some(n),
-                });
-            }
-        }
+        check_tag_encryption(tag.0, reading.protection, n, results);
         results.push(RuleFinding {
             rule: tag.0,
             reference: "Annex B, MB-Data-Tags",

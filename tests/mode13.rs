@@ -112,6 +112,11 @@ mod enabled {
             let clear = decode_hex_with_tls_session(&telegram, &options, &tls_session).unwrap();
             for (frame, status) in [(locked, "could_not_check"), (clear, expected)] {
                 let report = frame.assess_oms_5_0_1();
+                assert!(report
+                    .findings
+                    .iter()
+                    .any(|row| row.rule == "Application protocol encryption"
+                        && row.status.as_str() == "passed"));
                 let finding = report
                     .findings
                     .iter()

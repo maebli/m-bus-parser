@@ -126,8 +126,11 @@ pub(super) fn encrypted_record_prefix(
     security: &super::SecurityContext,
 ) -> Option<usize> {
     if !security.encrypted {
-        return (matches!(frame.kind.as_str(), "wireless" | "lpwan") && !security.ell_encrypted)
-            .then_some(0);
+        let security_profile_selected =
+            security.mode == Some(super::SecurityMode::AesCbc128IvNonZero);
+        return (matches!(frame.kind.as_str(), "wireless" | "lpwan") || security_profile_selected)
+            .then_some(0)
+            .filter(|_| !security.ell_encrypted);
     }
     let plain_len = security.decrypted_payload.as_ref()?.len();
     let (header, data) = block?.transport_payload()?;

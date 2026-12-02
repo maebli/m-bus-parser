@@ -713,3 +713,32 @@ fn application_selection_checks_its_extended_parameter_and_reported_content() {
         Some("could_not_check")
     );
 }
+
+#[test]
+fn compact_profile_elements_use_the_underlying_data_points_encryption_rule() {
+    use m_bus_oms_rules::readings::RecordProtection::{Clear, Encrypted, Mixed};
+    for (vif, header, data, protection, expected) in [
+        (0x93, 0x0d, &[3, 1, 1, 42][..], Clear, Some("failed")),
+        (0x93, 0x0d, &[3, 1, 1, 42], Mixed, Some("failed")),
+        (0x93, 0x0d, &[3, 1, 1, 42], Encrypted, Some("passed")),
+        (0x93, 0x1d, &[3, 1, 1, 42], Clear, None),
+        (0xed, 0x0d, &[5, 0x13, 1, 1, 2, 3], Clear, None),
+        (0xed, 0x0d, &[5, 0x13, 1, 1, 2, 3], Encrypted, None),
+    ] {
+        let bytes = [header, vif, 0x1f];
+        let mut reading = record(&bytes, data).unwrap();
+        reading.protection = Some(protection);
+        let result = report(
+            7,
+            0x0702,
+            0x10,
+            RecordAvailability::Complete,
+            vec![Some(reading)],
+        );
+        assert_eq!(
+            outcome(&result, "Data point encryption"),
+            expected,
+            "{bytes:X?}"
+        );
+    }
+}

@@ -376,3 +376,40 @@ fn profile_c_channel_request_cmac_uses_the_gateway_direction_and_meter_identity(
     );
     assert!(parse(Some([3; 16])).is_err());
 }
+
+#[test]
+fn encrypted_application_selection_checks_the_declared_payload_span_without_a_key() {
+    for (configuration, extension, remaining, expected) in [
+        ("0005", "", 1, "failed"),
+        ("1005", "", 16, "passed"),
+        ("0005", "", 0, "could_not_check"),
+        ("002A", "1001", 12, "could_not_check"),
+        ("1005", "", 17, "failed"),
+        ("2005", "", 16, "failed"),
+        ("F005", "", 32, "passed"),
+        ("F005", "", 17, "failed"),
+        ("0007", "10", 1, "failed"),
+        ("1007", "10", 16, "passed"),
+        ("1007", "5042", 16, "passed"),
+        ("1007", "5042", 17, "failed"),
+        ("1007", "50", 0, "failed"),
+        ("002A", "1001", 13, "failed"),
+        ("012A", "1001", 13, "passed"),
+        ("012A", "500142", 13, "passed"),
+        ("012A", "500142", 14, "failed"),
+        ("FF2A", "1001", 14, "passed"),
+        ("FF2A", "1001", 11, "failed"),
+        ("1001", "", 16, "could_not_check"),
+    ] {
+        let body = format!(
+            "5378563412931533030100{configuration}{extension}{}",
+            "00".repeat(remaining)
+        );
+        let result = report(&frame(0x43, GATEWAY, &body));
+        assert_eq!(
+            status(&result, "Application protocol encryption"),
+            Some(expected),
+            "{body}"
+        );
+    }
+}
