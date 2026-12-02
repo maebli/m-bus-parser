@@ -63,6 +63,18 @@ fn profile_d_reports_transport_counter_and_validates_clear_headers_without_a_key
 fn cbc_partial_and_full_encryption_must_fit_the_body() {
     let short = report(&frame(0x44, METER, "7A0100200710000000"));
     assert_eq!(status(&short, "CBC encrypted block count"), Some("failed"));
+    for (config, page) in [("1005", "#page=62"), ("100710", "#page=63")] {
+        let body = format!("7A0100{config}{}", "00".repeat(16));
+        let decoded = frame(0x44, METER, &body);
+        let assessment = decoded.assess_oms_5_0_1();
+        let finding = assessment
+            .findings
+            .iter()
+            .find(|row| row.rule == "CBC encrypted block count")
+            .unwrap();
+        assert_eq!(finding.status.as_str(), "passed");
+        assert!(finding.source_url.contains(page));
+    }
     let full = format!("7A0100F00710{}", "00".repeat(16));
     assert_eq!(
         status(

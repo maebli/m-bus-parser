@@ -216,6 +216,12 @@ fn taf7_checks_registers_and_timing_only_for_a_declared_use_case() {
         assert_eq!(outcome(&all, rule), Some("passed"), "{rule}");
     }
     assert_eq!(outcome(&all, "TAF7 measurement count"), Some("failed"));
+    let absolute = parse(
+        Some(parameters),
+        vec![at(&[0xcd, 1, 0x93, 0x13], &[4, 1, 6, 1, 2], 3)],
+        RecordAvailability::Complete,
+    );
+    assert_eq!(outcome(&absolute, "TAF7 differential base value"), None);
     let mut right_count = records();
     right_count[0].as_mut().unwrap().data = &[7, 0x41, 6, 1, 2, 3, 4, 5];
     let sized = parse(Some(parameters), right_count, RecordAvailability::Complete);

@@ -112,14 +112,16 @@ mod enabled {
             .findings
             .iter()
             .filter(|row| row.rule == "Data point encryption")
-            .map(|row| (row.record_number, row.status.as_str()))
+            .map(|row| (row.record_number, row.status.as_str(), row.detail))
             .collect();
+        let volume = "Annex B requires encryption for the protected tag.";
+        let fabrication = "Annex B requires this tag to be in cleartext.";
         assert_eq!(
             checks,
             [
-                (Some(1), "failed"),
-                (Some(2), "failed"),
-                (Some(3), "passed")
+                (Some(1), "failed", volume),
+                (Some(2), "failed", volume),
+                (Some(3), "passed", fabrication)
             ]
         );
     }

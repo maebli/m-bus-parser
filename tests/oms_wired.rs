@@ -141,3 +141,15 @@ fn wired_consumption_requires_protection_when_the_sender_selects_mode_five() {
         assert_eq!(encryption.map(|row| row.status.as_str()), expected);
     }
 }
+
+#[test]
+fn wired_application_selection_with_security_disabled_needs_profile_evidence() {
+    let payload = hex::decode("5378563412931533030100000000").unwrap();
+    let frame = decode_bytes(&long(0x53, 1, &payload), &DecodeOptions::default()).unwrap();
+    let report = frame.assess_oms_5_0_1();
+    assert!(report
+        .findings
+        .iter()
+        .any(|row| row.rule == "Application protocol encryption"
+            && row.status.as_str() == "could_not_check"));
+}
