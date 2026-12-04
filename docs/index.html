@@ -11,6 +11,18 @@
     <link rel="modulepreload" href="./input-format.js">
     <link rel="modulepreload" href="./tls-session.js">
     <link rel="modulepreload" href="./error-report.js">
+    <script async src="https://www.googletagmanager.com/gtag/js?id=G-QP4ZSMHQP9"></script>
+    <script>
+        window.dataLayer = window.dataLayer || [];
+        function gtag() {
+            window.dataLayer.push(arguments);
+        }
+        gtag('js', new Date());
+        gtag('config', 'G-QP4ZSMHQP9', {
+            page_location: location.origin + location.pathname,
+            page_referrer: document.referrer ? new URL(document.referrer).origin : ''
+        });
+    </script>
     <script>
         async function loadProductView() {
             const [viewer] = await Promise.all([
