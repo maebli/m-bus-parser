@@ -72,3 +72,47 @@ fn fixed_response_counter_order_and_signed_status_work_in_both_modes() {
         }
     }
 }
+
+#[test]
+fn variable_binary_integers_preserve_sign_and_magnitude_beyond_eight_bytes() {
+    use m_bus_application_layer::{
+        data_information::{DataFieldCoding, DataType},
+        UserDataBlock,
+    };
+
+    let mode2 = [
+        0x76, 0x12, 0x34, 0x56, 0x78, 0x40, 0x24, 0x01, 0x07, 0x10, 0x00, 0x00, 0x00,
+    ];
+    let UserDataBlock::VariableDataStructureWithLongTplHeader {
+        long_tpl_header, ..
+    } = parse_application_layer(&mode2).unwrap()
+    else {
+        panic!("expected a long transport header");
+    };
+
+    for (lvar, width, exponent) in [(0xE9, 9, 63), (0xE9, 9, 64), (0xF6, 64, 510)] {
+        for negative in [false, true] {
+            let mut bytes = vec![if negative { 0xFF } else { 0 }; width];
+            let (lower, significant) = bytes.split_at_mut(exponent / 8);
+            lower.fill(0);
+            let bit = 1u8 << (exponent % 8);
+            *significant.first_mut().unwrap() = if negative { bit.wrapping_neg() } else { bit };
+            let expected = if negative { -1.0 } else { 1.0 } * 2.0f64.powi(exponent as i32);
+
+            for header in [None, Some(&long_tpl_header)] {
+                let mut input = vec![lvar];
+                if header.is_some() {
+                    input.extend(bytes.iter().rev());
+                } else {
+                    input.extend_from_slice(&bytes);
+                }
+                input.push(0x7E);
+                let data = DataFieldCoding::VariableLength
+                    .parse(&input, header)
+                    .unwrap();
+                assert_eq!(data.value, Some(DataType::LossyNumber(expected)));
+                assert_eq!(data.size, width + 1);
+            }
+        }
+    }
+}
