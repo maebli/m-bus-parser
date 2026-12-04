@@ -702,17 +702,35 @@ fn integer_to_value_internal(data: &[u8], byte_size: usize, msb_first: bool) -> 
         };
     }
 
-    let mut data_value = 0i64;
-    let mut shift = 0;
     let field = &data[..byte_size];
-    let low_bytes = field.len().min(8);
-    for index in 0..low_bytes {
-        let byte = if msb_first {
+    let byte_from_low = |index| {
+        if msb_first {
             field[field.len() - 1 - index]
         } else {
             field[index]
+        }
+    };
+
+    if byte_size > 8 {
+        let negative = byte_from_low(byte_size - 1) & 0x80 != 0;
+        let magnitude = (0..byte_size).rev().fold(0.0, |value, index| {
+            let byte = byte_from_low(index);
+            value * 256.0 + f64::from(if negative { !byte } else { byte })
+        });
+        return Data {
+            value: Some(DataType::LossyNumber(if negative {
+                -(magnitude + 1.0)
+            } else {
+                magnitude
+            })),
+            size: byte_size,
         };
-        data_value |= i64::from(byte) << shift;
+    }
+
+    let mut data_value = 0i64;
+    let mut shift = 0;
+    for index in 0..byte_size {
+        data_value |= i64::from(byte_from_low(index)) << shift;
         shift += 8;
     }
 
@@ -723,13 +741,8 @@ fn integer_to_value_internal(data: &[u8], byte_size: usize, msb_first: bool) -> 
         data_value
     };
 
-    let output = if byte_size > 8 {
-        DataType::LossyNumber(data_value as f64)
-    } else {
-        DataType::Number(data_value as f64)
-    };
     Data {
-        value: Some(output),
+        value: Some(DataType::Number(data_value as f64)),
         size: byte_size,
     }
 }

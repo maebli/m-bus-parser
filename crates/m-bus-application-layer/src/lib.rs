@@ -159,6 +159,11 @@ impl<'a> DataRecords<'a> {
     }
 
     #[must_use]
+    pub const fn msb_first(&self) -> bool {
+        self.msb_first
+    }
+
+    #[must_use]
     pub const fn new(data: &'a [u8], long_tpl_header: Option<&LongTplHeader>) -> Self {
         DataRecords {
             offset: 0,

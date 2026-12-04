@@ -5,7 +5,7 @@
 //! diffed against the reference `.norm.xml` files in `tests/rscada`.
 
 use crate::mbus_data::{normalized_wireless_frame, MbusData};
-use crate::user_data;
+use crate::user_data::{self, data_information::DataType};
 use wired_mbus_link_layer as frames;
 use wireless_mbus_link_layer as wireless;
 
@@ -470,10 +470,11 @@ struct NormalizedRecord {
 
 fn append_variable_records(out: &mut String, records: Option<&user_data::DataRecords>) {
     let Some(records) = records else { return };
-    let mut history = crate::output::profiles::ProfileHistory::default();
+    let msb_first = records.msb_first();
+    let mut history = crate::output::profiles::ProfileHistory::new(msb_first);
     for (index, record) in records.clone().flatten().enumerate() {
         let profile = history.observe(&record);
-        out.push_str(&render_variable_record(index, &record, profile));
+        out.push_str(&render_variable_record(index, &record, profile, msb_first));
     }
 }
 
@@ -481,9 +482,10 @@ fn render_variable_record(
     index: usize,
     record: &user_data::data_record::DataRecord,
     profile: Option<crate::output::ValueOutput>,
+    msb_first: bool,
 ) -> String {
     let mut out = format!("    <DataRecord id=\"{}\">\n", index);
-    if let Some(normalized) = normalize_record(record, profile) {
+    if let Some(normalized) = normalize_record(record, profile, msb_first) {
         out.push_str(&format!(
             "        <Function>{}</Function>\n",
             xml_encode(&normalized.function)
@@ -520,6 +522,7 @@ fn render_variable_record(
 fn normalize_record(
     record: &user_data::data_record::DataRecord,
     profile: Option<crate::output::ValueOutput>,
+    msb_first: bool,
 ) -> Option<NormalizedRecord> {
     let dib = &record
         .data_record_header
@@ -580,7 +583,15 @@ fn normalize_record(
 
     let value = match profile.and_then(|profile| profile.value) {
         Some(value) => DecodedValue::Str(value.to_string()),
-        None => variable_value_decode(dif, vif, vifes.first().copied(), data).ok()?,
+        None => {
+            let decoded = variable_value_decode(dif, vif, vifes.first().copied(), data).ok()?;
+            match (decoded, record.value()) {
+                (DecodedValue::Real(_), Some(DataType::Number(value))) if msb_first => {
+                    DecodedValue::Real(*value)
+                }
+                (decoded, _) => decoded,
+            }
+        }
     };
 
     let (unit, quantity, normalized_value) = match value {

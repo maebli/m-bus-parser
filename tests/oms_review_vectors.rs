@@ -43,6 +43,56 @@ fn readings(data: &str) -> DecodedOutput {
 }
 
 #[test]
+fn legacy_variable_compact_profiles_use_the_base_reading_wire_order() {
+    for (dif, lvar, base, samples) in [
+        (
+            0xC2,
+            None,
+            &[0x01, 0x80][..],
+            ["-32768", "-32770", "-32773"],
+        ),
+        (0xCA, None, &[0x23, 0xF1][..], ["-124", "-126", "-129"]),
+        (0xC5, None, &[0, 0, 0xC0, 0x3F][..], ["0.5", "-1.5", "-4.5"]),
+        (
+            0xCD,
+            Some(0xE2),
+            &[0xD2, 0x04][..],
+            ["1233", "1231", "1228"],
+        ),
+    ] {
+        for msb_first in [false, true] {
+            let mut payload = if msb_first {
+                vec![0x76, 0x12, 0x34, 0x56, 0x78, 0x40, 0x24]
+            } else {
+                vec![0x72, 0x78, 0x56, 0x34, 0x12, 0x24, 0x40]
+            };
+            payload.extend([1, 7, 0x10, 0, 0, 0, dif, 1, 3]);
+            payload.extend(lvar);
+            if msb_first {
+                payload.extend(base.iter().rev());
+            } else {
+                payload.extend(base);
+            }
+            payload.extend(hex::decode("CD018313054101010203").unwrap());
+            let decoded = decode_bytes(
+                &wireless_frame("449344785634120A07", &payload),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+            assert_eq!(
+                decoded.decode_state, "complete",
+                "{:?}",
+                decoded.diagnostics
+            );
+            assert_eq!(
+                decoded.records[1].value.value.as_ref().unwrap()["values"],
+                json!(samples)
+            );
+        }
+    }
+}
+
+#[test]
 fn differential_profiles_require_a_valid_matching_base() {
     let profile = "CD018313054101010203";
     let invalid = readings(&format!("C201030100C201030080{profile}010301"));

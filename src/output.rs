@@ -2154,13 +2154,18 @@ fn collect_records(
     let mut offset = 0usize;
     let mut bases = Vec::new();
     let mut first_error = None;
-    let mut profiles = profiles::ProfileHistory::default();
+    let msb_first = records.msb_first();
+    let mut profiles = profiles::ProfileHistory::new(msb_first);
     let mut records = records.clone();
-    while let Some(item) = records.next() {
+    loop {
+        let record_start = records.clone();
+        let Some(item) = records.next() else {
+            break;
+        };
         match item {
             Ok(record) => {
                 let size = record.raw_bytes().len();
-                let mut parsed = record_output(output.len(), &record);
+                let mut parsed = record_output(output.len(), &record, msb_first);
                 let end = records.consumed_bytes();
                 parsed.transport_protection = encrypted_prefix.map(|boundary| {
                     if end <= boundary {
@@ -2199,7 +2204,7 @@ fn collect_records(
                     record.value(),
                     Some(DataType::Number(_) | DataType::LossyNumber(_))
                 ) {
-                    bases.push(record.raw_bytes);
+                    bases.push(record_start);
                 }
                 output.push(parsed);
                 offset += size;
@@ -2287,7 +2292,11 @@ fn manufacturer_fields(identity: &MeterIdentity, tail: &[u8]) -> Vec<Manufacture
     fields
 }
 
-fn record_output(index: usize, record: &user_data::DataRecord<'_>) -> RecordOutput {
+fn record_output(
+    index: usize,
+    record: &user_data::DataRecord<'_>,
+    msb_first: bool,
+) -> RecordOutput {
     let information = record.data_information();
     let value_information = record.value_information();
     let function = information
@@ -2317,7 +2326,7 @@ fn record_output(index: usize, record: &user_data::DataRecord<'_>) -> RecordOutp
         tariff,
         subunit,
         quantities,
-        value: value_output(record),
+        value: value_output(record, msb_first),
         unit,
         data_coding,
         header_hex: record.data_record_header_hex(),
@@ -2470,7 +2479,7 @@ fn standardized_word(word: &str, first: bool) -> String {
     }
 }
 
-fn value_output(record: &user_data::DataRecord<'_>) -> ValueOutput {
+fn value_output(record: &user_data::DataRecord<'_>, msb_first: bool) -> ValueOutput {
     if let Some(time) = profile::time_point(record) {
         return time;
     }
@@ -2497,8 +2506,8 @@ fn value_output(record: &user_data::DataRecord<'_>) -> ValueOutput {
                 };
             }
 
-            let significand =
-                exact_significand(record, *number).unwrap_or_else(|| format!("{number:.0}"));
+            let significand = exact_significand(record, *number, msb_first)
+                .unwrap_or_else(|| format!("{number:.0}"));
             let scale_value = scale.unwrap_or(0);
             let decimal = scaled_decimal(&significand, scale_value, offset);
             ValueOutput {
@@ -2679,54 +2688,61 @@ fn finite_number(value: f64) -> (Option<f64>, Option<String>) {
     }
 }
 
-fn exact_significand(record: &user_data::DataRecord<'_>, parsed: f64) -> Option<String> {
+fn exact_significand(
+    record: &user_data::DataRecord<'_>,
+    parsed: f64,
+    msb_first: bool,
+) -> Option<String> {
     let information = record.data_information()?;
     let header_size = record.data_record_header.get_size();
     let data = record.raw_bytes().get(header_size..)?;
     match information.data_field_coding {
-        DataFieldCoding::Integer8Bit => signed_le_decimal(data.get(..1)?),
-        DataFieldCoding::Integer16Bit => signed_le_decimal(data.get(..2)?),
-        DataFieldCoding::Integer24Bit => signed_le_decimal(data.get(..3)?),
-        DataFieldCoding::Integer32Bit => signed_le_decimal(data.get(..4)?),
-        DataFieldCoding::Integer48Bit => signed_le_decimal(data.get(..6)?),
-        DataFieldCoding::Integer64Bit => signed_le_decimal(data.get(..8)?),
+        DataFieldCoding::Integer8Bit => signed_decimal(data.get(..1)?, msb_first),
+        DataFieldCoding::Integer16Bit => signed_decimal(data.get(..2)?, msb_first),
+        DataFieldCoding::Integer24Bit => signed_decimal(data.get(..3)?, msb_first),
+        DataFieldCoding::Integer32Bit => signed_decimal(data.get(..4)?, msb_first),
+        DataFieldCoding::Integer48Bit => signed_decimal(data.get(..6)?, msb_first),
+        DataFieldCoding::Integer64Bit => signed_decimal(data.get(..8)?, msb_first),
         DataFieldCoding::BCD2Digit
         | DataFieldCoding::BCD4Digit
         | DataFieldCoding::BCD6Digit
         | DataFieldCoding::BCD8Digit
         | DataFieldCoding::BCDDigit12 => Some(format!("{parsed:.0}")),
-        DataFieldCoding::VariableLength => exact_variable_significand(data, parsed),
+        DataFieldCoding::VariableLength => exact_variable_significand(data, parsed, msb_first),
         _ => None,
     }
 }
 
-fn exact_variable_significand(data: &[u8], parsed: f64) -> Option<String> {
+fn exact_variable_significand(data: &[u8], parsed: f64, msb_first: bool) -> Option<String> {
     let marker = *data.first()?;
     match marker {
         0xC0..=0xC9 | 0xD0..=0xD9 => Some(format!("{parsed:.0}")),
         0xE0..=0xEF => {
             let length = usize::from(marker - 0xE0);
-            signed_le_decimal(data.get(1..=length)?)
+            signed_decimal(data.get(1..=length)?, msb_first)
         }
         0xF0..=0xF4 => {
             let length = usize::from(marker - 0xEC) * 4;
-            signed_le_decimal(data.get(1..=length)?)
+            signed_decimal(data.get(1..=length)?, msb_first)
         }
-        0xF5 => signed_le_decimal(data.get(1..=48)?),
-        0xF6 => signed_le_decimal(data.get(1..=64)?),
+        0xF5 => signed_decimal(data.get(1..=48)?, msb_first),
+        0xF6 => signed_decimal(data.get(1..=64)?, msb_first),
         _ => None,
     }
 }
 
-fn signed_le_decimal(bytes: &[u8]) -> Option<String> {
-    if bytes.is_empty() {
-        return None;
+fn signed_decimal(bytes: &[u8], msb_first: bool) -> Option<String> {
+    let mut magnitude = bytes.to_vec();
+    if msb_first {
+        magnitude.reverse();
     }
-    let negative = bytes.last().is_some_and(|byte| byte & 0x80 != 0);
-    let magnitude = if negative {
-        let mut value: Vec<u8> = bytes.iter().map(|byte| !byte).collect();
+    let negative = magnitude.last()? & 0x80 != 0;
+    if negative {
+        for byte in &mut magnitude {
+            *byte = !*byte;
+        }
         let mut carry = 1u16;
-        for byte in &mut value {
+        for byte in &mut magnitude {
             let sum = u16::from(*byte) + carry;
             *byte = sum as u8;
             carry = sum >> 8;
@@ -2734,10 +2750,7 @@ fn signed_le_decimal(bytes: &[u8]) -> Option<String> {
                 break;
             }
         }
-        value
-    } else {
-        bytes.to_vec()
-    };
+    }
     let mut digits = vec![0u8];
     for byte in magnitude.iter().rev() {
         let mut carry = u16::from(*byte);
@@ -3902,10 +3915,78 @@ mod tests {
     }
 
     #[test]
+    fn legacy_variable_responses_render_exact_integers_in_wire_order(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        for msb_first in [false, true] {
+            let mut application = if msb_first {
+                vec![0x76, 0x12, 0x34, 0x56, 0x78, 0x40, 0x24]
+            } else {
+                vec![0x72, 0x78, 0x56, 0x34, 0x12, 0x24, 0x40]
+            };
+            application.extend([1, 7, 0x10, 0, 0, 0]);
+
+            let fixed = (-1234i16).to_le_bytes();
+            let wide = 18_446_744_073_709_551_907i128;
+            let wide_positive = wide.to_le_bytes();
+            let wide_negative = (-wide).to_le_bytes();
+            for (header, bytes) in [
+                (&[0x02, 0x13][..], &fixed[..]),
+                (
+                    &[0x0D, 0x13, 0xE9][..],
+                    wide_positive
+                        .first_chunk::<9>()
+                        .ok_or("missing wide positive integer")?,
+                ),
+                (
+                    &[0x0D, 0x13, 0xE9][..],
+                    wide_negative
+                        .first_chunk::<9>()
+                        .ok_or("missing wide negative integer")?,
+                ),
+            ] {
+                application.extend(header);
+                if msb_first {
+                    application.extend(bytes.iter().rev());
+                } else {
+                    application.extend(bytes);
+                }
+            }
+
+            let length = u8::try_from(application.len() + 2)?;
+            let mut frame = vec![0x68, length, length, 0x68, 0x08, 0x01];
+            frame.extend(application);
+            let checksum = frame.iter().skip(4).copied().fold(0u8, u8::wrapping_add);
+            frame.extend([checksum, 0x16]);
+
+            let output = decode_bytes(&frame, &DecodeOptions::default())?;
+            let values: Vec<_> = output
+                .records
+                .iter()
+                .map(|record| {
+                    record
+                        .value
+                        .value
+                        .as_ref()
+                        .and_then(serde_json::Value::as_str)
+                })
+                .collect();
+            assert_eq!(
+                values,
+                [
+                    Some("-1.234"),
+                    Some("18446744073709551.907"),
+                    Some("-18446744073709551.907")
+                ]
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn arbitrary_signed_integer_conversion_is_exact() {
-        assert_eq!(signed_le_decimal(&[0xFF]), Some("-1".to_string()));
+        assert_eq!(signed_decimal(&[0xFF], false), Some("-1".to_string()));
         assert_eq!(
-            signed_le_decimal(&[0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F]),
+            signed_decimal(&[0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F], false),
             Some(i64::MAX.to_string())
         );
     }

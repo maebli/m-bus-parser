@@ -380,3 +380,33 @@ fn legacy_variable_field_order_is_preserved_by_both_frame_parsers() {
         }
     }
 }
+
+#[test]
+#[cfg(feature = "std")]
+fn byte_annotations_preserve_signed_bcd_across_legacy_modes() {
+    use m_bus_parser::annotate::{annotate_frame, SegmentKind};
+
+    let frames = [
+        ("681313680801727856341224400107100000000A1323F13C16", false),
+        ("681313680801761234567840240107100000000A13F1234016", true),
+        ("0E442440785634120107780A1323F1", false),
+    ];
+    for (hex, msb_first) in frames {
+        let bytes = hex::decode(hex).unwrap();
+        let segments = annotate_frame(&bytes).unwrap();
+        let payload = segments
+            .iter()
+            .find(|segment| segment.kind == SegmentKind::DataPayload)
+            .unwrap();
+        assert_eq!(payload.detail, "-123");
+        let wire = bytes.get(payload.start..payload.end).unwrap();
+        assert_eq!(
+            wire,
+            if msb_first {
+                &[0xF1, 0x23]
+            } else {
+                &[0x23, 0xF1]
+            }
+        );
+    }
+}
