@@ -31,11 +31,7 @@ pub(super) fn application_meter(frames: &[String], downlink: bool) -> Option<[u8
         }
         match link {
             Link::Wireless(_, receiver) if downlink => receiver,
-            Link::Wireless(_, _) => wireless::strip_format_a_crcs(&bytes, &mut scratch)
-                .unwrap_or(&bytes)
-                .get(2..10)?
-                .try_into()
-                .ok(),
+            Link::Wireless(_, _) => bytes.get(2..10)?.try_into().ok(),
             Link::Lpwan(_, _) => {
                 let header = m_bus_oms_rules::lpwan::LpwanHeader::parse(&bytes)
                     .ok()?
@@ -123,8 +119,7 @@ fn link_payload<'a>(
             data,
         )
     } else {
-        let bytes = wireless::strip_format_a_crcs(frame, scratch).unwrap_or(frame);
-        let frame = wireless::WirelessFrame::try_from(bytes)
+        let (_, frame) = normalized_wireless_frame(frame, scratch)
             .map_err(|_| invalid("invalid fragment link frame"))?;
         let (receiver, data) = match frame.data {
             [0x8e, _, _, tail @ ..] => {
@@ -300,8 +295,8 @@ fn afl_frame(frame: &[u8]) -> bool {
 
 fn complete_wireless_frame(packet: &[u8]) -> bool {
     let mut scratch = [0; 290];
-    let frame = wireless::strip_format_a_crcs(packet, &mut scratch).unwrap_or(packet);
-    wireless::WirelessFrame::try_from(frame).is_ok() || m_bus_oms_rules::lpwan::has_mac_crc(packet)
+    normalized_wireless_frame(packet, &mut scratch).is_ok()
+        || m_bus_oms_rules::lpwan::has_mac_crc(packet)
 }
 
 pub(super) fn text_packets(input: &str) -> Result<Option<Vec<Vec<u8>>>, OutputError> {

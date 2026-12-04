@@ -32,3 +32,43 @@ fn short_transport_aliases_preserve_the_header_and_payload() {
         assert_eq!(payload, &[0x01, 0x13, 0x2A]);
     }
 }
+
+#[test]
+fn fixed_response_counter_order_and_signed_status_work_in_both_modes() {
+    use m_bus_application_layer::UserDataBlock;
+
+    for msb_first in [false, true] {
+        for (status, first, second, expected) in [
+            (0, [0x01, 0, 0, 0], [0x35, 0x01, 0, 0], (1, 135)),
+            (1, 16i32.to_le_bytes(), (-258i32).to_le_bytes(), (16, -258)),
+        ] {
+            let mut id = [0x78, 0x56, 0x34, 0x12];
+            let mut first = first;
+            let mut second = second;
+            if msb_first {
+                id.reverse();
+                first.reverse();
+                second.reverse();
+            }
+            let mut telegram = vec![if msb_first { 0x77 } else { 0x73 }];
+            telegram.extend(id);
+            telegram.extend([0x0A, status, 0xE9, 0x7E]);
+            telegram.extend(first);
+            telegram.extend(second);
+            let block = parse_application_layer(&telegram).unwrap();
+            let UserDataBlock::FixedDataStructure {
+                identification_number,
+                device_type_and_unit,
+                counter1,
+                counter2,
+                ..
+            } = block
+            else {
+                panic!("expected a fixed response");
+            };
+            assert_eq!(u32::from(identification_number), 12345678);
+            assert_eq!(device_type_and_unit.to_be_bytes(), [0xE9, 0x7E]);
+            assert_eq!((counter1.value(), counter2.value()), expected);
+        }
+    }
+}

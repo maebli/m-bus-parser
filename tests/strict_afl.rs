@@ -1,0 +1,158 @@
+#![allow(clippy::unwrap_used)]
+
+use m_bus_core::{authentication::AuthenticationHeader, ApplicationLayerError};
+use m_bus_parser::user_data::{parse_application_layer, parse_application_layer_strict_afl};
+
+const WITHOUT_LENGTH: &str =
+    "900f002c25b30a0000596d330a224ce0287a7500100710d371c801d409b0d928d5659759c2ec9302fd170000";
+const WITH_LENGTH: &str =
+    "9011003c65b30a0000b9e605751565293816007a7500100710d371c801d409b0d928d5659759c2ec93";
+const LENGTH_ERROR: ApplicationLayerError = ApplicationLayerError::InvalidPayload {
+    field: "AFL message length",
+};
+
+#[test]
+fn strict_afl_rejects_message_length_on_an_unfragmented_message() {
+    let bytes = hex::decode(WITH_LENGTH).unwrap();
+    assert_eq!(
+        AuthenticationHeader::parse(&bytes).unwrap().message_length,
+        Some(22)
+    );
+    assert_eq!(
+        AuthenticationHeader::parse_strict(&bytes),
+        Err(LENGTH_ERROR)
+    );
+    assert!(parse_application_layer(&bytes).is_ok());
+    assert_eq!(
+        parse_application_layer_strict_afl(&bytes),
+        Err(LENGTH_ERROR)
+    );
+}
+
+#[test]
+fn strict_afl_forwards_the_length_error_through_ell_i_and_iii() {
+    let bytes = hex::decode(WITH_LENGTH).unwrap();
+    for prefix in [
+        &[0x8C, 0x20, 0x75][..],
+        &[0x8E, 0x20, 0x75, 0, 0, 0, 0, 0, 0, 0, 0],
+    ] {
+        let mut packet = prefix.to_vec();
+        packet.extend_from_slice(&bytes);
+        assert!(parse_application_layer(&packet).is_ok());
+        assert_eq!(
+            parse_application_layer_strict_afl(&packet),
+            Err(LENGTH_ERROR)
+        );
+    }
+}
+
+#[test]
+fn strict_afl_accepts_the_header_without_the_optional_length() {
+    let bytes = hex::decode(WITHOUT_LENGTH).unwrap();
+    assert_eq!(
+        AuthenticationHeader::parse_strict(&bytes),
+        AuthenticationHeader::parse(&bytes)
+    );
+    assert_eq!(
+        parse_application_layer_strict_afl(&bytes),
+        parse_application_layer(&bytes)
+    );
+}
+
+fn wired_frame(application: &[u8]) -> Vec<u8> {
+    let length = u8::try_from(application.len() + 2).unwrap();
+    let mut frame = vec![0x68, length, length, 0x68, 0x08, 0x03];
+    frame.extend_from_slice(application);
+    let checksum = frame.iter().skip(4).copied().fold(0u8, u8::wrapping_add);
+    frame.extend([checksum, 0x16]);
+    frame
+}
+
+fn wireless_frame(application: &[u8]) -> Vec<u8> {
+    let length = u8::try_from(application.len() + 9).unwrap();
+    let mut frame = vec![length, 0x44, 0x93, 0x15, 0x78, 0x56, 0x34, 0x12, 0x33, 0x03];
+    frame.extend_from_slice(application);
+    frame
+}
+
+#[cfg(all(feature = "std", feature = "oms-gen5"))]
+#[test]
+fn oms_validator_reports_unfragmented_afl_message_length_on_both_links() {
+    use m_bus_parser::{decode_bytes, DecodeOptions};
+
+    for (application, expected) in [(WITH_LENGTH, "failed"), (WITHOUT_LENGTH, "passed")] {
+        let application = hex::decode(application).unwrap();
+        for frame in [wired_frame(&application), wireless_frame(&application)] {
+            let decoded = decode_bytes(&frame, &DecodeOptions::default()).unwrap();
+            let validation = decoded.assess_oms_5_0_1();
+            let finding = validation
+                .findings
+                .iter()
+                .find(|finding| finding.rule == "Unfragmented AFL length field")
+                .unwrap();
+            assert_eq!(finding.status.as_str(), expected);
+        }
+    }
+}
+
+#[test]
+fn strict_afl_frame_apis_report_the_same_nested_length_error() {
+    use m_bus_parser::{mbus_data::MbusData, MbusError, WiredFrame, WirelessFrame};
+
+    let bytes = hex::decode(WITH_LENGTH).unwrap();
+    for prefix in [
+        &[][..],
+        &[0x8C, 0x20, 0x75],
+        &[0x8E, 0x20, 0x75, 0, 0, 0, 0, 0, 0, 0, 0],
+    ] {
+        let mut packet = prefix.to_vec();
+        packet.extend_from_slice(&bytes);
+        let wired = wired_frame(&packet);
+        let wireless = wireless_frame(&packet);
+
+        assert!(MbusData::<WiredFrame>::try_from(wired.as_slice())
+            .unwrap()
+            .user_data
+            .is_some());
+        assert!(MbusData::<WirelessFrame>::try_from(wireless.as_slice())
+            .unwrap()
+            .user_data
+            .is_some());
+        for error in [
+            MbusData::<WiredFrame>::parse_strict_afl(&wired).unwrap_err(),
+            MbusData::<WirelessFrame>::parse_strict_afl(&wireless).unwrap_err(),
+        ] {
+            assert_eq!(error, MbusError::ApplicationLayerError(LENGTH_ERROR));
+        }
+    }
+}
+
+#[test]
+fn strict_afl_frame_apis_accept_the_unfragmented_message_without_length() {
+    use m_bus_parser::{mbus_data::MbusData, WiredFrame, WirelessFrame};
+
+    let application = hex::decode(WITHOUT_LENGTH).unwrap();
+    let wired = wired_frame(&application);
+    let wireless = wireless_frame(&application);
+    assert!(MbusData::<WiredFrame>::parse_strict_afl(&wired)
+        .unwrap()
+        .user_data
+        .is_some());
+    assert!(MbusData::<WirelessFrame>::parse_strict_afl(&wireless)
+        .unwrap()
+        .user_data
+        .is_some());
+}
+
+#[test]
+fn strict_afl_wireless_frame_api_preserves_ell_only_frames() {
+    use m_bus_parser::{mbus_data::MbusData, user_data::UserDataBlock, WirelessFrame};
+
+    let mut frame = wireless_frame(&[0x8C, 0x20, 0x01]);
+    *frame.get_mut(1).unwrap() = 0x47;
+    let parsed = MbusData::<WirelessFrame>::parse_strict_afl(&frame).unwrap();
+    assert!(matches!(
+        parsed.user_data,
+        Some(UserDataBlock::ExtendedLinkLayerOnly(_))
+    ));
+}

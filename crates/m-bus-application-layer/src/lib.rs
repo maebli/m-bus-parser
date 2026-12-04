@@ -62,6 +62,12 @@ pub fn parse_application_layer(data: &[u8]) -> Result<UserDataBlock<'_>, Applica
     UserDataBlock::try_from(data)
 }
 
+pub fn parse_application_layer_strict_afl(
+    data: &[u8],
+) -> Result<UserDataBlock<'_>, ApplicationLayerError> {
+    UserDataBlock::parse(data, true)
+}
+
 /// Parses DIF/VIF data records after any CI and transport headers were removed.
 ///
 /// The returned iterator yields one result per record and does not allocate.
@@ -77,7 +83,7 @@ pub const fn parse_data_records(data: &[u8]) -> DataRecords<'_> {
 #[must_use]
 pub const fn parse_data_records_with_header<'a>(
     data: &'a [u8],
-    header: &'a LongTplHeader,
+    header: &LongTplHeader,
 ) -> DataRecords<'a> {
     DataRecords::new(data, Some(header))
 }
@@ -89,7 +95,7 @@ pub const fn parse_data_records_with_header<'a>(
 pub struct DataRecords<'a> {
     offset: usize,
     data: &'a [u8],
-    long_tpl_header: Option<&'a LongTplHeader>,
+    msb_first: bool,
 }
 
 #[cfg(feature = "std")]
@@ -120,12 +126,12 @@ impl<'a> Iterator for DataRecords<'a> {
                     | data_information::SpecialFunctions::MoreRecordsFollow => {
                         let remaining = self.data.get(self.offset..)?;
                         self.offset = self.data.len();
-                        return Some(DataRecord::parse(remaining, self.long_tpl_header, &mut 0));
+                        return Some(DataRecord::parse(remaining, self.msb_first, &mut 0));
                     }
                     data_information::SpecialFunctions::GlobalReadoutRequest => {
                         let remaining = self.data.get(self.offset..)?;
                         self.offset += 1;
-                        return Some(DataRecord::parse(remaining, self.long_tpl_header, &mut 0));
+                        return Some(DataRecord::parse(remaining, self.msb_first, &mut 0));
                     }
                     data_information::SpecialFunctions::Reserved => {
                         self.offset += 1;
@@ -137,11 +143,8 @@ impl<'a> Iterator for DataRecords<'a> {
                 // even that is unknown the stream cannot be resynchronised,
                 // and the rest is skipped.
                 let mut consumed = 0;
-                let record = DataRecord::parse(
-                    self.data.get(self.offset..)?,
-                    self.long_tpl_header,
-                    &mut consumed,
-                );
+                let record =
+                    DataRecord::parse(self.data.get(self.offset..)?, self.msb_first, &mut consumed);
                 self.offset += consumed;
                 return Some(record);
             }
@@ -156,11 +159,14 @@ impl<'a> DataRecords<'a> {
     }
 
     #[must_use]
-    pub const fn new(data: &'a [u8], long_tpl_header: Option<&'a LongTplHeader>) -> Self {
+    pub const fn new(data: &'a [u8], long_tpl_header: Option<&LongTplHeader>) -> Self {
         DataRecords {
             offset: 0,
             data,
-            long_tpl_header,
+            msb_first: match long_tpl_header {
+                Some(header) => header.lsb_order,
+                None => false,
+            },
         }
     }
 }
@@ -655,9 +661,16 @@ pub enum UserDataBlock<'a> {
 
 impl<'a> UserDataBlock<'a> {
     #[inline(never)]
-    fn parse_authenticated(data: &'a [u8]) -> Result<Self, ApplicationLayerError> {
-        let authentication = AuthenticationHeader::parse(data)?;
-        let mut block = Self::try_from(authentication.transport)?;
+    fn parse_authenticated(
+        data: &'a [u8],
+        strict_afl: bool,
+    ) -> Result<Self, ApplicationLayerError> {
+        let authentication = if strict_afl {
+            AuthenticationHeader::parse_strict(data)
+        } else {
+            AuthenticationHeader::parse(data)
+        }?;
+        let mut block = Self::parse(authentication.transport, strict_afl)?;
         if !block.transport_payload().is_some_and(|(header, _)| {
             matches!(
                 header.configuration_field.security_mode().to_bits(),
@@ -746,7 +759,7 @@ impl<'a> UserDataBlock<'a> {
     /// Fixed data structures, control messages, and encrypted payloads do not
     /// expose records. Decrypt an encrypted payload before parsing its records.
     #[must_use]
-    pub fn data_records(&self) -> Option<DataRecords<'_>> {
+    pub fn data_records(&self) -> Option<DataRecords<'a>> {
         match self {
             Self::VariableDataStructureWithLongTplHeader {
                 long_tpl_header,
@@ -973,6 +986,17 @@ impl LongTplHeader {
 }
 
 impl LongTplHeader {
+    fn manufacturer_from_wire(
+        bytes: [u8; 2],
+        msb_first: bool,
+    ) -> Result<ManufacturerCode, ApplicationLayerError> {
+        ManufacturerCode::from_id(if msb_first {
+            u16::from_be_bytes(bytes)
+        } else {
+            u16::from_le_bytes(bytes)
+        })
+    }
+
     pub(crate) fn parse(
         data: &[u8],
         lsb_order: bool,
@@ -989,10 +1013,7 @@ impl LongTplHeader {
         }
         Ok(Self {
             identification_number: IdentificationNumber::from_bcd_hex_digits(identification)?,
-            manufacturer: ManufacturerCode::from_id(u16::from_le_bytes([
-                *manufacturer0,
-                *manufacturer1,
-            ])),
+            manufacturer: Self::manufacturer_from_wire([*manufacturer0, *manufacturer1], lsb_order),
             version: *version,
             device_type: DeviceType::from(*device_type),
             short_tpl_header: ShortTplHeader::parse(rest, control_information)?,
@@ -1104,8 +1125,14 @@ impl<'a> TryFrom<&'a [u8]> for UserDataBlock<'a> {
     type Error = ApplicationLayerError;
 
     fn try_from(data: &'a [u8]) -> Result<Self, ApplicationLayerError> {
+        Self::parse(data, false)
+    }
+}
+
+impl<'a> UserDataBlock<'a> {
+    fn parse(data: &'a [u8], strict_afl: bool) -> Result<Self, ApplicationLayerError> {
         if data.first() == Some(&0x90) {
-            return Self::parse_authenticated(data);
+            return Self::parse_authenticated(data, strict_afl);
         }
         if data.is_empty() {
             return Err(ApplicationLayerError::MissingControlInformation);
@@ -1169,10 +1196,13 @@ impl<'a> TryFrom<&'a [u8]> for UserDataBlock<'a> {
                         identification_number: IdentificationNumber::from_bcd_hex_digits(
                             identification_number_bytes,
                         )?,
-                        manufacturer: ManufacturerCode::from_id(u16::from_le_bytes([
-                            *iter.next().ok_or(ApplicationLayerError::InsufficientData)?,
-                            *iter.next().ok_or(ApplicationLayerError::InsufficientData)?,
-                        ])),
+                        manufacturer: LongTplHeader::manufacturer_from_wire(
+                            [
+                                *iter.next().ok_or(ApplicationLayerError::InsufficientData)?,
+                                *iter.next().ok_or(ApplicationLayerError::InsufficientData)?,
+                            ],
+                            lsb_order,
+                        ),
                         version: *iter.next().ok_or(ApplicationLayerError::InsufficientData)?,
                         device_type: DeviceType::from(
                             *iter.next().ok_or(ApplicationLayerError::InsufficientData)?,
@@ -1360,7 +1390,7 @@ impl<'a> TryFrom<&'a [u8]> for UserDataBlock<'a> {
                 let application_data = data
                     .get(1 + ell_size..)
                     .ok_or(ApplicationLayerError::InsufficientData)?;
-                match UserDataBlock::try_from(application_data) {
+                match Self::parse(application_data, strict_afl) {
                     Ok(UserDataBlock::ApplicationMessage(mut message)) => {
                         message.extended_link_layer = extended_link_layer;
                         Ok(UserDataBlock::ApplicationMessage(message))
@@ -1394,6 +1424,11 @@ impl<'a> TryFrom<&'a [u8]> for UserDataBlock<'a> {
                         extended_link_layer,
                         variable_data_block,
                     }),
+                    Err(
+                        error @ ApplicationLayerError::InvalidPayload {
+                            field: "AFL message length",
+                        },
+                    ) if strict_afl => Err(error),
                     _ => Err(ApplicationLayerError::MissingControlInformation),
                 }
             }

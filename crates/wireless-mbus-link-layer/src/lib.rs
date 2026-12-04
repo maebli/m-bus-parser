@@ -78,6 +78,21 @@ impl<'a> FormatAFrame<'a> {
         Some(Self { data, length })
     }
 
+    #[must_use]
+    pub fn new_strict(data: &'a [u8]) -> Option<Self> {
+        let length = usize::from(*data.first()?) + 1;
+        if length < 11 {
+            return None;
+        }
+        let payload_length = length - 10;
+        let wire_length = length + 2 + 2 * payload_length.div_ceil(16);
+        if data.len() != wire_length {
+            return None;
+        }
+        validate_format_a_header(data)?;
+        Some(Self { data, length })
+    }
+
     /// Number of bytes after removing the recognized CRCs.
     #[must_use]
     pub const fn len(&self) -> usize {
@@ -278,10 +293,12 @@ pub enum FrameError {
     },
 }
 
-impl<'a> TryFrom<&'a [u8]> for WirelessFrame<'a> {
-    type Error = FrameError;
+impl<'a> WirelessFrame<'a> {
+    pub fn from_crc_free(data: &'a [u8]) -> Result<Self, FrameError> {
+        Self::parse(data, false)
+    }
 
-    fn try_from(data: &'a [u8]) -> Result<Self, FrameError> {
+    fn parse(data: &'a [u8], detect_trailing_crc: bool) -> Result<Self, FrameError> {
         let length = data.len();
         let length_byte = *data.first().ok_or(FrameError::EmptyData)? as usize;
         let control_field = *data.get(1).ok_or(FrameError::TooShort)?;
@@ -289,7 +306,11 @@ impl<'a> TryFrom<&'a [u8]> for WirelessFrame<'a> {
 
         // In wireless M-Bus, the L-field contains the number of bytes following the L-field
         if length_byte + 1 == length {
-            let data_end = trailing_frame_crc_start(data).unwrap_or(length);
+            let data_end = if detect_trailing_crc {
+                trailing_frame_crc_start(data).unwrap_or(length)
+            } else {
+                length
+            };
             return Ok(WirelessFrame {
                 control_field,
                 function: Function::try_from(control_field).ok(),
@@ -302,6 +323,14 @@ impl<'a> TryFrom<&'a [u8]> for WirelessFrame<'a> {
             expected: length_byte + 1,
             actual: data.len(),
         })
+    }
+}
+
+impl<'a> TryFrom<&'a [u8]> for WirelessFrame<'a> {
+    type Error = FrameError;
+
+    fn try_from(data: &'a [u8]) -> Result<Self, FrameError> {
+        Self::parse(data, true)
     }
 }
 
@@ -458,6 +487,65 @@ mod format_a_tests {
             frame.extend(super::test::reference_crc(chunk).to_be_bytes());
         }
         frame
+    }
+
+    fn encode_declared(payload: &[u8]) -> Vec<u8> {
+        let mut frame = encode(payload);
+        frame[0] = (payload.len() + 9) as u8;
+        let crc = super::test::reference_crc(&frame[..10]).to_be_bytes();
+        frame[10..12].copy_from_slice(&crc);
+        frame
+    }
+
+    #[test]
+    fn strict_format_a_checks_length_ci_and_every_crc() {
+        assert!(FormatAFrame::new(&encode_declared(&[])).is_some());
+        assert!(FormatAFrame::new_strict(&encode_declared(&[])).is_none());
+
+        for length in 1..=246 {
+            let payload: Vec<u8> = (0..length).map(|index| (index * 17) as u8).collect();
+            let frame = encode_declared(&payload);
+            let mut expected = frame[..10].to_vec();
+            expected.extend(&payload);
+            let strict = FormatAFrame::new_strict(&frame).unwrap();
+            assert_eq!(strict.bytes().collect::<Vec<_>>(), expected);
+            assert!(FormatAFrame::new_strict(&frame[..frame.len() - 1]).is_none());
+
+            let mut extra = frame.clone();
+            extra.push(0);
+            assert!(FormatAFrame::new_strict(&extra).is_none());
+
+            for crc_index in core::iter::once(10).chain(
+                (12..frame.len())
+                    .step_by(18)
+                    .map(|start| (start + 16).min(frame.len() - 2)),
+            ) {
+                let mut corrupt = frame.clone();
+                corrupt[crc_index] ^= 1;
+                assert!(FormatAFrame::new_strict(&corrupt).is_none());
+            }
+        }
+        assert!(FormatAFrame::new(&encode(&[0x78])).is_some());
+        assert!(FormatAFrame::new_strict(&encode(&[0x78])).is_none());
+    }
+
+    #[test]
+    fn crc_free_wireless_frame_keeps_payload_matching_trailing_crc() {
+        let mut payload = vec![0x78];
+        let mut normalized = encode_declared(&payload)[..10].to_vec();
+        normalized[0] += 2;
+        normalized.extend(&payload);
+        let collision = super::test::reference_crc(&normalized).to_be_bytes();
+        payload.extend(collision);
+
+        let frame = encode_declared(&payload);
+        let strict = FormatAFrame::new_strict(&frame).unwrap();
+        let bytes = strict.bytes().collect::<Vec<_>>();
+        assert_eq!(
+            WirelessFrame::try_from(bytes.as_slice()).unwrap().data,
+            &payload[..1]
+        );
+        assert_eq!(WirelessFrame::from_crc_free(&bytes).unwrap().data, payload);
     }
 
     #[test]

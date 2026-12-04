@@ -10,7 +10,7 @@ use crate::MbusError;
 use std::borrow::Cow;
 use std::fmt;
 use wired_mbus_link_layer::WiredFrame;
-use wireless_mbus_link_layer::crc16_en13757;
+use wireless_mbus_link_layer::{crc16_en13757, WirelessFrame};
 
 /// The protocol role of a byte range within an M-Bus frame.
 #[derive(Debug, Clone, PartialEq)]
@@ -172,8 +172,8 @@ pub fn annotate_frame(data: &[u8]) -> Result<Vec<ByteSegment>, MbusError> {
     }
 
     // Try wireless without CRC stripping (already stripped / Format B)
-    if let Ok(segments) = annotate_wireless_inner(data) {
-        return Ok(segments);
+    if let Ok(frame) = WirelessFrame::try_from(data) {
+        return Ok(annotate_wireless_inner(data, frame));
     }
 
     Err(MbusError::FrameError(
@@ -1334,7 +1334,8 @@ fn annotate_wireless_format_a(
     let offset_map = build_format_a_offset_map(original);
 
     // First annotate the stripped frame
-    let stripped_segments = annotate_wireless_inner(stripped)?;
+    let stripped_segments =
+        annotate_wireless_inner(stripped, WirelessFrame::from_crc_free(stripped)?);
 
     let mut segments = Vec::new();
 
@@ -1467,10 +1468,7 @@ fn annotate_wireless_format_a(
 }
 
 /// Annotate a wireless frame directly (already stripped or Format B).
-fn annotate_wireless_inner(data: &[u8]) -> Result<Vec<ByteSegment>, MbusError> {
-    // Validate it parses as wireless
-    let _frame = wireless_mbus_link_layer::WirelessFrame::try_from(data)?;
-
+fn annotate_wireless_inner(data: &[u8], frame: WirelessFrame<'_>) -> Vec<ByteSegment> {
     let mut segments = Vec::new();
 
     // L-field (byte 0)
@@ -1543,16 +1541,13 @@ fn annotate_wireless_inner(data: &[u8]) -> Result<Vec<ByteSegment>, MbusError> {
         layer: Layer::Frame,
     });
 
-    let crc_start = wireless_mbus_link_layer::trailing_frame_crc_start(data);
-    let app_end = crc_start.unwrap_or(data.len());
-
-    // Application layer starts at byte 10
-    if app_end > 10 {
-        let app_data = &data[10..app_end];
-        annotate_application_layer(&mut segments, data, 10, app_data);
+    let app_end = 10 + frame.data.len();
+    if !frame.data.is_empty() {
+        annotate_application_layer(&mut segments, data, 10, frame.data);
     }
 
-    if let Some(start) = crc_start {
+    if app_end < data.len() {
+        let start = app_end;
         segments.push(ByteSegment {
             start,
             end: data.len(),
@@ -1567,7 +1562,7 @@ fn annotate_wireless_inner(data: &[u8]) -> Result<Vec<ByteSegment>, MbusError> {
         });
     }
 
-    Ok(segments)
+    segments
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────

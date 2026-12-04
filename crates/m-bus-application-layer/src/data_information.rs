@@ -545,6 +545,14 @@ macro_rules! parse_month {
     };
 }
 
+const fn parse_calendar_month(input: u8) -> SingleEveryOrInvalid<Month> {
+    if input & 0x0F == 0x0F {
+        SingleEveryOrInvalid::Every()
+    } else {
+        parse_month!(input)
+    }
+}
+
 /// Decode the seven year bits of an EN 13757-3 type F, G or I field.
 ///
 /// The year is split across two bytes: `$day_index` carries Y0..Y2 in bits
@@ -685,7 +693,7 @@ fn bcd_to_value_floating(
     })
 }
 
-fn integer_to_value_internal(data: &[u8], byte_size: usize) -> Data<'_> {
+fn integer_to_value_internal(data: &[u8], byte_size: usize, msb_first: bool) -> Data<'_> {
     let is_empty_integer = byte_size == 0;
     if is_empty_integer {
         return Data {
@@ -696,8 +704,15 @@ fn integer_to_value_internal(data: &[u8], byte_size: usize) -> Data<'_> {
 
     let mut data_value = 0i64;
     let mut shift = 0;
-    for byte in data.iter().take(if byte_size > 8 { 8 } else { byte_size }) {
-        data_value |= (*byte as i64) << shift;
+    let field = &data[..byte_size];
+    let low_bytes = field.len().min(8);
+    for index in 0..low_bytes {
+        let byte = if msb_first {
+            field[field.len() - 1 - index]
+        } else {
+            field[index]
+        };
+        data_value |= i64::from(byte) << shift;
         shift += 8;
     }
 
@@ -766,15 +781,24 @@ impl DataFieldCoding {
         input: &'a [u8],
         fixed_data_header: Option<&'a LongTplHeader>,
     ) -> Result<Data<'a>, DataRecordError> {
-        let lsb_order = fixed_data_header.map(|x| x.lsb_order).unwrap_or(false);
+        self.parse_with_order(
+            input,
+            fixed_data_header.is_some_and(|header| header.lsb_order),
+        )
+    }
 
+    pub(crate) fn parse_with_order<'a>(
+        &self,
+        input: &'a [u8],
+        msb_first: bool,
+    ) -> Result<Data<'a>, DataRecordError> {
         macro_rules! bcd_to_value {
             ($data:expr, $num_digits:expr) => {{
-                bcd_to_value_internal($data, $num_digits, 1, lsb_order)
+                bcd_to_value_internal($data, $num_digits, 1, msb_first)
             }};
 
             ($data:expr, $num_digits:expr, $sign:expr) => {{
-                bcd_to_value_internal($data, $num_digits, $sign, lsb_order)
+                bcd_to_value_internal($data, $num_digits, $sign, msb_first)
             }};
         }
 
@@ -783,7 +807,7 @@ impl DataFieldCoding {
                 if $data.len() < $byte_size {
                     return Err(DataRecordError::InsufficientData);
                 }
-                Ok(integer_to_value_internal($data, $byte_size))
+                Ok(integer_to_value_internal($data, $byte_size, msb_first))
             }};
         }
         match self {
@@ -809,7 +833,11 @@ impl DataFieldCoding {
                 {
                     let x: [u8; 4] = x;
                     Ok(Data {
-                        value: Some(DataType::Number(f64::from(f32::from_le_bytes(x)))),
+                        value: Some(DataType::Number(f64::from(if msb_first {
+                            f32::from_be_bytes(x)
+                        } else {
+                            f32::from_le_bytes(x)
+                        }))),
                         size: 4,
                     })
                 } else {
@@ -950,7 +978,8 @@ impl DataFieldCoding {
                     0,
                     0
                 );
-                let month = parse_month!(input.get(1).ok_or(DataRecordError::InsufficientData)?);
+                let month =
+                    parse_calendar_month(*input.get(1).ok_or(DataRecordError::InsufficientData)?);
                 let year = parse_year!(input, 0, 1);
 
                 Ok(Data {
@@ -977,7 +1006,8 @@ impl DataFieldCoding {
                     0,
                     0
                 );
-                let month = parse_month!(input.get(3).ok_or(DataRecordError::InsufficientData)?);
+                let month =
+                    parse_calendar_month(*input.get(3).ok_or(DataRecordError::InsufficientData)?);
                 let year = parse_year!(input, 2, 3);
 
                 Ok(Data {
@@ -1011,6 +1041,10 @@ impl DataFieldCoding {
                 })
             }
             Self::DateTimeTypeI => {
+                if input.len() < 6 {
+                    return Err(DataRecordError::InsufficientData);
+                }
+
                 // note: more information can be extracted from the data,
                 // however, because this data can be derived from the other data that is
                 // that is extracted, it is not necessary to extract it.
@@ -1529,6 +1563,17 @@ mod tests {
     }
 
     #[test]
+    fn date_time_type_i_requires_the_sixth_byte() {
+        let bytes = [0x36, 0x35, 0xC0, 0x53, 0x39, 0x00];
+        for len in 0..bytes.len() {
+            assert_eq!(
+                DataFieldCoding::DateTimeTypeI.parse(&bytes[..len], None),
+                Err(DataRecordError::InsufficientData)
+            );
+        }
+    }
+
+    #[test]
     fn test_date_time_type_i_reads_the_year_from_the_day_and_month_bytes() {
         // 36 35 C0 53 39 00: 19 September 2026, 00:53:54.
         assert_eq!(
@@ -1545,6 +1590,41 @@ mod tests {
                 size: 6,
             })
         );
+    }
+
+    #[test]
+    fn date_types_f_and_g_distinguish_every_month_from_reserved_months() {
+        for (encoded, month) in [
+            (0x30, SingleEveryOrInvalid::Invalid()),
+            (0x3D, SingleEveryOrInvalid::Invalid()),
+            (0x3E, SingleEveryOrInvalid::Invalid()),
+            (0x3F, SingleEveryOrInvalid::Every()),
+        ] {
+            assert_eq!(
+                DataFieldCoding::DateTimeTypeF.parse(&[0x2D, 0x0D, 0x1F, encoded], None),
+                Ok(Data {
+                    value: Some(DataType::DateTime(
+                        SingleEveryOrInvalid::Single(31),
+                        month.clone(),
+                        SingleEveryOrInvalid::Single(2024),
+                        SingleEveryOrInvalid::Single(13),
+                        SingleEveryOrInvalid::Single(45),
+                    )),
+                    size: 4,
+                })
+            );
+            assert_eq!(
+                DataFieldCoding::DateTypeG.parse(&[0x00, encoded], None),
+                Ok(Data {
+                    value: Some(DataType::Date(
+                        SingleEveryOrInvalid::Every(),
+                        month,
+                        SingleEveryOrInvalid::Single(2024),
+                    )),
+                    size: 2,
+                })
+            );
+        }
     }
 
     #[test]
@@ -1566,7 +1646,7 @@ mod tests {
     #[test]
     fn test_integer_to_value_8_bit_positive() {
         let data = [0x7F];
-        let result = integer_to_value_internal(&data, 1);
+        let result = integer_to_value_internal(&data, 1, false);
         assert_eq!(
             result,
             Data {
@@ -1579,7 +1659,7 @@ mod tests {
     #[test]
     fn test_integer_to_value_8_bit_negative() {
         let data = [0xFF];
-        let result = integer_to_value_internal(&data, 1);
+        let result = integer_to_value_internal(&data, 1, false);
         assert_eq!(
             result,
             Data {
@@ -1592,7 +1672,7 @@ mod tests {
     #[test]
     fn test_integer_to_value_64_bit_positive() {
         let data = [0xFA, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-        let result = integer_to_value_internal(&data, 8);
+        let result = integer_to_value_internal(&data, 8, false);
         assert_eq!(
             result,
             Data {
@@ -1605,7 +1685,7 @@ mod tests {
     #[test]
     fn test_integer_to_value_64_bit_negative() {
         let data = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
-        let result = integer_to_value_internal(&data, 8);
+        let result = integer_to_value_internal(&data, 8, false);
         assert_eq!(
             result,
             Data {

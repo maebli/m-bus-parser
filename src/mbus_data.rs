@@ -23,48 +23,87 @@ pub struct MbusData<'a, F> {
     pub application_error: Option<m_bus_core::ApplicationLayerError>,
 }
 
+fn records_from_block<'a>(
+    block: &user_data::UserDataBlock<'a>,
+) -> Option<user_data::DataRecords<'a>> {
+    match block {
+        user_data::UserDataBlock::VariableDataStructureWithLongTplHeader {
+            long_tpl_header,
+            variable_data_block,
+            ..
+        } => Some(user_data::parse_data_records_with_header(
+            variable_data_block,
+            long_tpl_header,
+        )),
+        user_data::UserDataBlock::VariableDataStructureWithShortTplHeader {
+            variable_data_block,
+            ..
+        }
+        | user_data::UserDataBlock::VariableDataStructureWithoutTplHeader {
+            variable_data_block,
+            ..
+        } => Some(user_data::parse_data_records(variable_data_block)),
+        _ => None,
+    }
+}
+
+impl<'a, F> MbusData<'a, F> {
+    fn require_application(self) -> Result<Self, MbusError> {
+        match self.application_error {
+            Some(error) => Err(MbusError::ApplicationLayerError(error)),
+            None => Ok(self),
+        }
+    }
+}
+
 impl<'a> TryFrom<&'a [u8]> for MbusData<'a, frames::WiredFrame<'a>> {
     type Error = MbusError;
 
     fn try_from(data: &'a [u8]) -> Result<Self, Self::Error> {
-        let frame = frames::WiredFrame::try_from(data)?;
+        Ok(Self::from_wired_frame_with(
+            frames::WiredFrame::try_from(data)?,
+            user_data::parse_application_layer,
+        ))
+    }
+}
+
+impl<'a> MbusData<'a, frames::WiredFrame<'a>> {
+    pub fn parse_strict_afl(data: &'a [u8]) -> Result<Self, MbusError> {
+        Self::from_wired_frame_with(
+            frames::WiredFrame::try_from(data)?,
+            user_data::parse_application_layer_strict_afl,
+        )
+        .require_application()
+    }
+
+    fn from_wired_frame_with(
+        frame: frames::WiredFrame<'a>,
+        parse: impl FnOnce(
+            &'a [u8],
+        )
+            -> Result<user_data::UserDataBlock<'a>, m_bus_core::ApplicationLayerError>,
+    ) -> Self {
         let mut user_data = None;
         let mut application_error = None;
         match &frame {
             frames::WiredFrame::LongFrame { data, .. }
-            | frames::WiredFrame::ControlFrame { data, .. } => {
-                match user_data::UserDataBlock::try_from(*data) {
-                    Ok(block) => user_data = Some(block),
-                    Err(error) => application_error = Some(error),
-                }
-            }
+            | frames::WiredFrame::ControlFrame { data, .. } => match parse(data) {
+                Ok(block) => user_data = Some(block),
+                Err(error) => application_error = Some(error),
+            },
             frames::WiredFrame::SingleCharacter { .. } => (),
             frames::WiredFrame::ShortFrame { .. } => (),
             _ => (),
         };
 
-        let data_records = match &user_data {
-            Some(user_data::UserDataBlock::VariableDataStructureWithLongTplHeader {
-                variable_data_block,
-                ..
-            })
-            | Some(user_data::UserDataBlock::VariableDataStructureWithShortTplHeader {
-                variable_data_block,
-                ..
-            })
-            | Some(user_data::UserDataBlock::VariableDataStructureWithoutTplHeader {
-                variable_data_block,
-                ..
-            }) => Some((*variable_data_block).into()),
-            _ => None,
-        };
+        let data_records = user_data.as_ref().and_then(records_from_block);
 
-        Ok(MbusData {
+        Self {
             frame,
             user_data,
             data_records,
             application_error,
-        })
+        }
     }
 }
 
@@ -72,7 +111,36 @@ impl<'a> TryFrom<&'a [u8]> for MbusData<'a, WirelessFrame<'a>> {
     type Error = MbusError;
 
     fn try_from(data: &'a [u8]) -> Result<Self, Self::Error> {
-        let frame = wireless_mbus_link_layer::WirelessFrame::try_from(data)?;
+        Ok(Self::from_wireless_frame(WirelessFrame::try_from(data)?))
+    }
+}
+
+impl<'a> MbusData<'a, WirelessFrame<'a>> {
+    pub fn from_crc_free(data: &'a [u8]) -> Result<Self, MbusError> {
+        Ok(Self::from_wireless_frame(WirelessFrame::from_crc_free(
+            data,
+        )?))
+    }
+
+    pub fn parse_strict_afl(data: &'a [u8]) -> Result<Self, MbusError> {
+        Self::from_wireless_frame_with(
+            WirelessFrame::try_from(data)?,
+            user_data::parse_application_layer_strict_afl,
+        )
+        .require_application()
+    }
+
+    pub(crate) fn from_wireless_frame(frame: WirelessFrame<'a>) -> Self {
+        Self::from_wireless_frame_with(frame, user_data::parse_application_layer)
+    }
+
+    fn from_wireless_frame_with(
+        frame: WirelessFrame<'a>,
+        parse: impl FnOnce(
+            &'a [u8],
+        )
+            -> Result<user_data::UserDataBlock<'a>, m_bus_core::ApplicationLayerError>,
+    ) -> Self {
         let mut user_data = None;
         let mut data_records = None;
         let mut application_error = None;
@@ -92,43 +160,23 @@ impl<'a> TryFrom<&'a [u8]> for MbusData<'a, WirelessFrame<'a>> {
         let block = match ell_only {
             Some((header, format)) => ExtendedLinkLayer::parse(header, format)
                 .map(|(ell, _)| user_data::UserDataBlock::ExtendedLinkLayerOnly(ell)),
-            None => user_data::UserDataBlock::try_from(frame.data),
+            None => parse(frame.data),
         };
 
         match block {
             Ok(user_data_block) => {
-                match &user_data_block {
-                    user_data::UserDataBlock::VariableDataStructureWithLongTplHeader {
-                        variable_data_block,
-                        ..
-                    } => {
-                        data_records = Some((*variable_data_block).into());
-                    }
-                    user_data::UserDataBlock::VariableDataStructureWithShortTplHeader {
-                        variable_data_block,
-                        ..
-                    } => {
-                        data_records = Some((*variable_data_block).into());
-                    }
-                    user_data::UserDataBlock::VariableDataStructureWithoutTplHeader {
-                        variable_data_block,
-                        ..
-                    } => {
-                        data_records = Some((*variable_data_block).into());
-                    }
-                    _ => {}
-                }
+                data_records = records_from_block(&user_data_block);
                 user_data = Some(user_data_block);
             }
             Err(error) => application_error = Some(error),
         }
 
-        Ok(MbusData {
+        Self {
             frame,
             user_data,
             data_records,
             application_error,
-        })
+        }
     }
 }
 
@@ -146,6 +194,17 @@ fn clean_and_convert(input: &str) -> Vec<u8> {
             u8::from_str_radix(byte_str, 16).unwrap_or_default()
         })
         .collect()
+}
+
+#[cfg(feature = "std")]
+pub(crate) fn normalized_wireless_frame<'a>(
+    data: &'a [u8],
+    buffer: &'a mut [u8],
+) -> Result<(&'a [u8], WirelessFrame<'a>), MbusError> {
+    match wireless_mbus_link_layer::strip_format_a_crcs(data, buffer) {
+        Some(normalized) => Ok((normalized, WirelessFrame::from_crc_free(normalized)?)),
+        None => Ok((data, WirelessFrame::try_from(data)?)),
+    }
 }
 
 #[cfg(feature = "std")]
@@ -621,11 +680,8 @@ fn parse_frame_output(
 
     // If wired fails, try wireless - strip Format A CRCs if present
     let mut crc_buf = [0u8; 512];
-    let wireless_data =
-        wireless_mbus_link_layer::strip_format_a_crcs(&data, &mut crc_buf).unwrap_or(&data);
-    if let Ok(mut parsed) =
-        MbusData::<wireless_mbus_link_layer::WirelessFrame>::try_from(wireless_data)
-    {
+    if let Ok((_, frame)) = normalized_wireless_frame(&data, &mut crc_buf) {
+        let mut parsed = MbusData::from_wireless_frame(frame);
         let encrypted = user_data_is_encrypted(parsed.user_data.as_ref());
         let mut decrypted = false;
         #[cfg(feature = "decryption-api")]
@@ -1074,11 +1130,8 @@ pub fn parse_to_mermaid(input: &str, _key: Option<&[u8; 16]>) -> String {
 
     // Try wireless
     let mut crc_buf = [0u8; 512];
-    let wireless_data =
-        wireless_mbus_link_layer::strip_format_a_crcs(&data, &mut crc_buf).unwrap_or(&data);
-    if let Ok(parsed_data) =
-        MbusData::<wireless_mbus_link_layer::WirelessFrame>::try_from(wireless_data)
-    {
+    if let Ok((_, frame)) = normalized_wireless_frame(&data, &mut crc_buf) {
+        let parsed_data = MbusData::from_wireless_frame(frame);
         let wireless_mbus_link_layer::WirelessFrame {
             function,
             manufacturer_id,
@@ -1432,10 +1485,8 @@ fn decrypted_wired_hexview_data(data: &[u8], key: &[u8; 16]) -> Option<Vec<u8>> 
 #[cfg(all(feature = "std", feature = "decryption-api"))]
 fn decrypted_wireless_hexview_data(data: &[u8], key: &[u8; 16]) -> Option<Vec<u8>> {
     let mut crc_buf = [0u8; 512];
-    let wireless_data =
-        wireless_mbus_link_layer::strip_format_a_crcs(data, &mut crc_buf).unwrap_or(data);
-    let parsed_data =
-        MbusData::<wireless_mbus_link_layer::WirelessFrame>::try_from(wireless_data).ok()?;
+    let (wireless_data, frame) = normalized_wireless_frame(data, &mut crc_buf).ok()?;
+    let parsed_data = MbusData::from_wireless_frame(frame);
     let user_data = parsed_data.user_data.as_ref()?;
     let variable_data_len = user_data.variable_data_len();
     if variable_data_len == 0 {

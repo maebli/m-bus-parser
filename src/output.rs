@@ -19,7 +19,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use wired_mbus_link_layer as wired;
 use wireless_mbus_link_layer as wireless;
 
-use crate::mbus_data::MbusData;
+use crate::mbus_data::{normalized_wireless_frame, MbusData};
 use crate::user_data;
 use crate::user_data::data_information::{
     DataFieldCoding, DataType, FunctionField, Month, SingleEveryOrInvalid, SpecialFunctions,
@@ -880,10 +880,10 @@ fn decode_bytes_with_session(
     };
 
     let mut crc_buffer = [0u8; 512];
-    let normalized = wireless::strip_format_a_crcs(data, &mut crc_buffer).unwrap_or(data);
-    let stripped = normalized.len() != data.len();
-    match MbusData::<wireless::WirelessFrame>::try_from(normalized) {
-        Ok(mut parsed) => {
+    match normalized_wireless_frame(data, &mut crc_buffer) {
+        Ok((normalized, frame)) => {
+            let stripped = normalized.len() != data.len();
+            let mut parsed = MbusData::from_wireless_frame(frame);
             let radio4 = radio4_application(&parsed.frame, normalized.get(9).copied())?;
             if radio4.is_some() {
                 parsed.user_data = None;
@@ -3669,6 +3669,41 @@ mod tests {
             decode_hex_bytes("0x68: 3d-0X16").unwrap(),
             [0x68, 0x3D, 0x16]
         );
+    }
+
+    #[test]
+    fn format_a_record_retains_value_bytes_that_match_a_trailing_crc(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut normalized = vec![
+            14, 0x44, 0xAE, 0x4C, 0x44, 0x55, 0x22, 0x33, 0x68, 0x07, 0x78, 0x02, 0x13,
+        ];
+        let value = wireless::crc16_en13757(&normalized).to_be_bytes();
+        normalized.extend(value);
+
+        let (header, payload) = normalized.split_at(10);
+        let mut encoded = header.to_vec();
+        encoded.extend(wireless::crc16_en13757(header).to_be_bytes());
+        encoded.extend(payload);
+        encoded.extend(wireless::crc16_en13757(payload).to_be_bytes());
+
+        let output = decode_bytes(&encoded, &DecodeOptions::default())?;
+        assert!(output.raw.format_a_crc_stripped);
+        assert_eq!(output.records.len(), 1);
+        let decoded = output
+            .records
+            .first()
+            .map(|record| decode_hex_bytes(&record.data_hex))
+            .transpose()?;
+        assert_eq!(decoded.as_deref(), Some(value.as_slice()));
+
+        let segments = crate::annotate::annotate_frame(&encoded)?;
+        let crc_offsets: Vec<_> = segments
+            .iter()
+            .filter(|segment| segment.kind == crate::annotate::SegmentKind::Crc)
+            .map(|segment| segment.start)
+            .collect();
+        assert_eq!(crc_offsets, [10, 17]);
+        Ok(())
     }
 
     #[test]

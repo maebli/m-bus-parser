@@ -96,7 +96,7 @@ impl<'a> DataRecord<'a> {
     /// again, so it can be built directly in their result.
     pub(crate) fn parse(
         data: &'a [u8],
-        fixed_data_header: Option<&'a LongTplHeader>,
+        msb_first: bool,
         consumed: &mut usize,
     ) -> Result<Self, DataRecordError> {
         *consumed = data.len();
@@ -126,7 +126,7 @@ impl<'a> DataRecord<'a> {
                 DataFieldCoding::SpecialFunctions(SpecialFunctions::ManufacturerSpecific),
                 |data_info| data_info.data_field_coding,
             );
-        let mut data_out = match data_field_coding.parse(rest, fixed_data_header) {
+        let mut data_out = match data_field_coding.parse_with_order(rest, msb_first) {
             Ok(data_out) => data_out,
             Err(error) => {
                 // A record whose contents fail to decode must not cost us the
@@ -149,7 +149,7 @@ impl<'a> DataRecord<'a> {
             {
                 data_out.value = Some(DataType::InverseCompactProfile(InverseCompactProfile {
                     bytes: text.0,
-                    msb_first: fixed_data_header.is_some_and(|header| header.lsb_order),
+                    msb_first,
                 }));
             }
         }
@@ -315,14 +315,14 @@ impl<'a> TryFrom<(&'a [u8], &'a LongTplHeader)> for DataRecord<'a> {
     fn try_from(
         (data, fixed_data_header): (&'a [u8], &'a LongTplHeader),
     ) -> Result<Self, Self::Error> {
-        Self::parse(data, Some(fixed_data_header), &mut 0)
+        Self::parse(data, fixed_data_header.lsb_order, &mut 0)
     }
 }
 
 impl<'a> TryFrom<&'a [u8]> for DataRecord<'a> {
     type Error = DataRecordError;
     fn try_from(data: &'a [u8]) -> Result<Self, Self::Error> {
-        Self::parse(data, None, &mut 0)
+        Self::parse(data, false, &mut 0)
     }
 }
 

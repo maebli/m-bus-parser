@@ -4,7 +4,7 @@
 //! (https://github.com/rscada/libmbus) byte for byte, so the parser can be
 //! diffed against the reference `.norm.xml` files in `tests/rscada`.
 
-use crate::mbus_data::MbusData;
+use crate::mbus_data::{normalized_wireless_frame, MbusData};
 use crate::user_data;
 use wired_mbus_link_layer as frames;
 use wireless_mbus_link_layer as wireless;
@@ -61,9 +61,9 @@ pub(crate) fn render_from_bytes(data: &[u8], key: Option<&[u8; 16]>) -> Result<S
     }
 
     let mut crc_buffer = [0u8; 512];
-    let normalized = wireless::strip_format_a_crcs(data, &mut crc_buffer).unwrap_or(data);
-    let parsed = MbusData::<wireless::WirelessFrame>::try_from(normalized)
+    let (_, frame) = normalized_wireless_frame(data, &mut crc_buffer)
         .map_err(|error| format!("could not parse data as wired or wireless M-Bus: {error:?}"))?;
+    let parsed = MbusData::from_wireless_frame(frame);
     render_wireless(&parsed, key)
 }
 
