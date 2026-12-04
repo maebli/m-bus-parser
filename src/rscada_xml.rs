@@ -584,7 +584,8 @@ fn normalize_record(
     let value = match profile.and_then(|profile| profile.value) {
         Some(value) => DecodedValue::Str(value.to_string()),
         None => {
-            let decoded = variable_value_decode(dif, vif, vifes.first().copied(), data).ok()?;
+            let decoded =
+                variable_value_decode(dif, vif, vifes.first().copied(), data, msb_first).ok()?;
             match (decoded, record.value()) {
                 (DecodedValue::Real(_), Some(DataType::Number(value))) if msb_first => {
                     DecodedValue::Real(*value)
@@ -659,6 +660,7 @@ fn variable_value_decode(
     vif_raw: u8,
     vife0: Option<u8>,
     data: &[u8],
+    msb_first: bool,
 ) -> Result<DecodedValue, ()> {
     let vif = vif_raw & 0x7F;
     let vife = vife0.map(|v| v & 0x7F);
@@ -713,7 +715,7 @@ fn variable_value_decode(
             let lvar = *data.first().ok_or(())?;
             let tail = data.get(1..).ok_or(())?;
             if lvar <= 0xBF {
-                Ok(DecodedValue::Str(str_decode(tail)))
+                Ok(DecodedValue::Str(str_decode(tail, msb_first)))
             } else {
                 Ok(DecodedValue::Str(bin_decode(tail)))
             }
@@ -755,8 +757,10 @@ fn bcd_decode(bytes: &[u8]) -> f64 {
     value as f64
 }
 
-/// Reversed ASCII string decode (`mbus_data_str_decode`).
-fn str_decode(bytes: &[u8]) -> String {
+fn str_decode(bytes: &[u8], msb_first: bool) -> String {
+    if msb_first {
+        return String::from_utf8_lossy(bytes).into_owned();
+    }
     let reversed: Vec<u8> = bytes.iter().rev().copied().collect();
     String::from_utf8_lossy(&reversed).into_owned()
 }

@@ -271,43 +271,63 @@ impl TryFrom<&DataInformationBlock<'_>> for DataInformation {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize), serde(into = "String"))]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct TextUnit<'a>(pub(crate) &'a [u8]);
+pub struct TextUnit<'a> {
+    pub(crate) bytes: &'a [u8],
+    msb_first: bool,
+}
+
 impl<'a> TextUnit<'a> {
     #[must_use]
     pub const fn new(input: &'a [u8]) -> Self {
-        Self(input)
+        Self::from_wire(input, false)
+    }
+
+    const fn from_wire(bytes: &'a [u8], msb_first: bool) -> Self {
+        Self { bytes, msb_first }
+    }
+}
+
+impl PartialEq for TextUnit<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        if self.msb_first == other.msb_first {
+            self.bytes == other.bytes
+        } else {
+            self.bytes.iter().eq(other.bytes.iter().rev())
+        }
     }
 }
 
 impl PartialEq<str> for TextUnit<'_> {
     fn eq(&self, other: &str) -> bool {
-        self.0.iter().eq(other.as_bytes().iter().rev())
+        if self.msb_first {
+            self.bytes == other.as_bytes()
+        } else {
+            self.bytes.iter().rev().eq(other.as_bytes())
+        }
     }
 }
 
 #[cfg(feature = "std")]
 impl std::fmt::Display for TextUnit<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", decode_text_unit(self.0))
+        f.write_str(&String::from(*self))
     }
 }
 
 #[cfg(feature = "std")]
 impl From<TextUnit<'_>> for String {
     fn from(value: TextUnit<'_>) -> Self {
-        decode_text_unit(value.0)
-    }
-}
-
-#[cfg(feature = "std")]
-fn decode_text_unit(input: &[u8]) -> String {
-    let bytes: Vec<u8> = input.iter().copied().rev().collect();
-    match String::from_utf8(bytes) {
-        Ok(value) => value,
-        Err(error) => error.into_bytes().into_iter().map(char::from).collect(),
+        let mut bytes = value.bytes.to_vec();
+        if !value.msb_first {
+            bytes.reverse();
+        }
+        match String::from_utf8(bytes) {
+            Ok(value) => value,
+            Err(error) => error.into_bytes().into_iter().map(char::from).collect(),
+        }
     }
 }
 
@@ -873,10 +893,11 @@ impl DataFieldCoding {
                 let mut length = *input.first().ok_or(DataRecordError::InsufficientData)?;
                 match length {
                     0x00..=0xBF => Ok(Data {
-                        value: Some(DataType::Text(TextUnit::new(
+                        value: Some(DataType::Text(TextUnit::from_wire(
                             input
                                 .get(1..(1 + length as usize))
                                 .ok_or(DataRecordError::InsufficientData)?,
+                            msb_first,
                         ))),
                         size: length as usize + 1,
                     }),

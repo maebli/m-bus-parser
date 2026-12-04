@@ -148,7 +148,7 @@ impl<'a> DataRecord<'a> {
                 .is_some_and(|info| info.has_label(ValueLabel::InverseCompactProfile))
             {
                 data_out.value = Some(DataType::InverseCompactProfile(InverseCompactProfile {
-                    bytes: text.0,
+                    bytes: text.bytes,
                     msb_first,
                 }));
             }

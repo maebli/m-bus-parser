@@ -295,6 +295,48 @@ fn legacy_variable_response(msb_first: bool) -> Vec<u8> {
     response
 }
 
+#[cfg(feature = "std")]
+#[test]
+fn legacy_variable_text_uses_the_response_character_order() {
+    use m_bus_parser::user_data::data_information::TextUnit;
+    use m_bus_parser::{decode_bytes, render_hex, DecodeOptions, OutputFormat, RenderOptions};
+
+    for (header, wire_text) in [
+        ([0x72, 0x78, 0x56, 0x34, 0x12, 0x24, 0x40], b"ZbA"),
+        ([0x76, 0x12, 0x34, 0x56, 0x78, 0x40, 0x24], b"AbZ"),
+    ] {
+        let mut application = header.to_vec();
+        application.extend([1, 7, 0x10, 0, 0, 0, 0x0D, 0x13, 3]);
+        application.extend(wire_text);
+        let length = u8::try_from(application.len() + 2).unwrap();
+        let mut frame = vec![0x68, length, length, 0x68, 0x08, 0x01];
+        frame.extend(application);
+        let checksum = frame.iter().skip(4).copied().fold(0, u8::wrapping_add);
+        frame.extend([checksum, 0x16]);
+
+        let parsed = MbusData::<WiredFrame>::try_from(frame.as_slice()).unwrap();
+        let record = parsed.data_records.unwrap().next().unwrap().unwrap();
+        assert!(record.raw_bytes().ends_with(wire_text));
+        let Some(DataType::Text(text)) = record.value() else {
+            panic!("expected a text field");
+        };
+        assert_eq!(text, "AbZ");
+        assert_eq!(text, &TextUnit::new(b"ZbA"));
+        assert_eq!(text.to_string(), "AbZ");
+        assert_eq!(serde_json::to_value(text).unwrap(), "AbZ");
+
+        let structured = decode_bytes(&frame, &DecodeOptions::default()).unwrap();
+        assert_eq!(structured.records[0].value.value.as_ref().unwrap(), "AbZ");
+        let xml = render_hex(
+            &hex::encode(frame),
+            OutputFormat::Xml,
+            &RenderOptions::default(),
+        )
+        .unwrap();
+        assert!(xml.contains("<Value>AbZ</Value>"), "{xml}");
+    }
+}
+
 #[test]
 fn legacy_variable_manufacturer_uses_the_response_byte_order() {
     for msb_first in [false, true] {
