@@ -326,7 +326,13 @@ fn legacy_variable_text_uses_the_response_character_order() {
         assert_eq!(serde_json::to_value(text).unwrap(), "AbZ");
 
         let structured = decode_bytes(&frame, &DecodeOptions::default()).unwrap();
-        assert_eq!(structured.records[0].value.value.as_ref().unwrap(), "AbZ");
+        assert_eq!(
+            structured
+                .records
+                .first()
+                .and_then(|record| record.value.value.as_ref()),
+            Some(&serde_json::Value::from("AbZ"))
+        );
         let xml = render_hex(
             &hex::encode(frame),
             OutputFormat::Xml,
