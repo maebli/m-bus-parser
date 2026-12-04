@@ -116,3 +116,20 @@ fn variable_binary_integers_preserve_sign_and_magnitude_beyond_eight_bytes() {
         }
     }
 }
+
+#[test]
+fn type_j_time_consumes_three_bytes_and_preserves_the_following_record() {
+    use m_bus_application_layer::data_information::{DataType, SingleEveryOrInvalid::Single};
+
+    let wire = [0x03, 0x6D, 31, 29, 17, 0x01, 0x13, 42];
+    let mut records = parse_data_records(&wire);
+    let time = records.next().unwrap().unwrap();
+    assert_eq!(
+        time.value(),
+        Some(&DataType::Time(Single(31), Single(29), Single(17)))
+    );
+    assert_eq!(time.raw_bytes(), &wire[..5]);
+    let next = records.next().unwrap().unwrap();
+    assert_eq!(next.value(), Some(&DataType::Number(42.0)));
+    assert!(records.next().is_none());
+}
