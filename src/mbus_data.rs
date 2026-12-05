@@ -26,25 +26,7 @@ pub struct MbusData<'a, F> {
 fn records_from_block<'a>(
     block: &user_data::UserDataBlock<'a>,
 ) -> Option<user_data::DataRecords<'a>> {
-    match block {
-        user_data::UserDataBlock::VariableDataStructureWithLongTplHeader {
-            long_tpl_header,
-            variable_data_block,
-            ..
-        } => Some(user_data::parse_data_records_with_header(
-            variable_data_block,
-            long_tpl_header,
-        )),
-        user_data::UserDataBlock::VariableDataStructureWithShortTplHeader {
-            variable_data_block,
-            ..
-        }
-        | user_data::UserDataBlock::VariableDataStructureWithoutTplHeader {
-            variable_data_block,
-            ..
-        } => Some(user_data::parse_data_records(variable_data_block)),
-        _ => None,
-    }
+    block.data_records()
 }
 
 impl<'a, F> MbusData<'a, F> {

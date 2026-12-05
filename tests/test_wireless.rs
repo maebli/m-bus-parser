@@ -276,7 +276,7 @@ mod tests {
             match mbus_data.user_data {
                 Some(UserDataBlock::VariableDataStructureWithShortTplHeader {
                     short_tpl_header,
-                    variable_data_block: _,
+                    variable_data_block,
                     ..
                 }) => {
                     assert_eq!(
@@ -325,13 +325,16 @@ mod tests {
                     );
 
                     if !test_vector.expected.data_records.is_empty() {
-                        let data_records: Vec<_> = mbus_data
-                            .data_records
-                            .as_ref()
-                            .expect("Expected data records but found none")
-                            .clone()
-                            .flatten()
-                            .collect();
+                        let records = if short_tpl_header.is_encrypted() {
+                            assert!(mbus_data.data_records.is_none());
+                            variable_data_block.starts_with(&[0x2f, 0x2f]).then(|| {
+                                m_bus_parser::user_data::parse_data_records(variable_data_block)
+                            })
+                        } else {
+                            Some(mbus_data.data_records.unwrap())
+                        };
+                        let data_records: Vec<_> =
+                            records.into_iter().flatten().flatten().collect();
 
                         for (record_index, (parsed_record, _expected_record)) in data_records
                             .iter()
@@ -346,7 +349,7 @@ mod tests {
                 }
                 Some(UserDataBlock::VariableDataStructureWithLongTplHeader {
                     long_tpl_header,
-                    variable_data_block: _,
+                    variable_data_block,
                     ..
                 }) => {
                     assert_eq!(
@@ -394,13 +397,19 @@ mod tests {
                         index + 1
                     );
                     if !test_vector.expected.data_records.is_empty() {
-                        let data_records: Vec<_> = mbus_data
-                            .data_records
-                            .as_ref()
-                            .expect("Expected data records but found none")
-                            .clone()
-                            .flatten()
-                            .collect();
+                        let records = if long_tpl_header.is_encrypted() {
+                            assert!(mbus_data.data_records.is_none());
+                            variable_data_block.starts_with(&[0x2f, 0x2f]).then(|| {
+                                m_bus_parser::user_data::parse_data_records_with_header(
+                                    variable_data_block,
+                                    &long_tpl_header,
+                                )
+                            })
+                        } else {
+                            Some(mbus_data.data_records.unwrap())
+                        };
+                        let data_records: Vec<_> =
+                            records.into_iter().flatten().flatten().collect();
 
                         // Note: Skipping exact count check as some test vectors may have incomplete expected data
                         // assert_eq!(

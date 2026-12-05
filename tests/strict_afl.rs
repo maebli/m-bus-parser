@@ -173,3 +173,91 @@ fn strict_afl_wireless_frame_api_preserves_ell_only_frames() {
         Some(UserDataBlock::ExtendedLinkLayerOnly(_))
     ));
 }
+
+#[test]
+fn public_frame_decoders_only_offer_records_for_plaintext() {
+    use m_bus_parser::{
+        mbus_data::MbusData, user_data::data_information::DataType, user_data::UserDataBlock,
+        WiredFrame, WirelessFrame,
+    };
+
+    let payload = [
+        0x01, 0x13, 0x2a, 0x2f, 0x2f, 0x2f, 0x2f, 0x2f, 0x2f, 0x2f, 0x2f, 0x2f, 0x2f, 0x2f, 0x2f,
+        0x2f,
+    ];
+    for (configuration, encrypted) in [
+        ([0x10, 0x05], true),
+        ([0x00, 0x05], false),
+        ([0x00, 0x00], false),
+    ] {
+        let [configuration_low, configuration_high] = configuration;
+        let long = [
+            0x72,
+            0x78,
+            0x56,
+            0x34,
+            0x12,
+            0x93,
+            0x15,
+            0x33,
+            0x03,
+            0x01,
+            0x00,
+            configuration_low,
+            configuration_high,
+        ];
+        let short = [0x7a, 0x01, 0x00, configuration_low, configuration_high];
+        for header in [long.as_slice(), short.as_slice()] {
+            let application = [header, &payload].concat();
+            let wired = wired_frame(&application);
+            let wireless = wireless_frame(&application);
+            #[cfg(feature = "std")]
+            if header == long {
+                let xml = m_bus_parser::serialize_mbus_data(&hex::encode(&wired), "xml", None);
+                assert!(xml.contains("<SlaveInformation>"));
+                assert_eq!(xml.contains("<DataRecord"), !encrypted);
+            }
+
+            for (block, records) in [
+                MbusData::<WiredFrame>::try_from(wired.as_slice())
+                    .map(|decoded| (decoded.user_data, decoded.data_records)),
+                MbusData::<WiredFrame>::parse_strict_afl(&wired)
+                    .map(|decoded| (decoded.user_data, decoded.data_records)),
+                MbusData::<WirelessFrame>::try_from(wireless.as_slice())
+                    .map(|decoded| (decoded.user_data, decoded.data_records)),
+                MbusData::<WirelessFrame>::parse_strict_afl(&wireless)
+                    .map(|decoded| (decoded.user_data, decoded.data_records)),
+                MbusData::<WirelessFrame>::from_crc_free(&wireless)
+                    .map(|decoded| (decoded.user_data, decoded.data_records)),
+            ]
+            .into_iter()
+            .map(Result::unwrap)
+            {
+                let block = block.unwrap();
+                assert_eq!(block.is_encrypted(), Some(encrypted));
+                match &block {
+                    UserDataBlock::VariableDataStructureWithLongTplHeader {
+                        variable_data_block,
+                        ..
+                    }
+                    | UserDataBlock::VariableDataStructureWithShortTplHeader {
+                        variable_data_block,
+                        ..
+                    } => {
+                        assert_eq!(*variable_data_block, &payload);
+                    }
+                    _ => unreachable!(),
+                }
+                assert_eq!(block.data_records().is_some(), !encrypted);
+                assert_eq!(records.is_some(), !encrypted);
+                if let Some(mut records) = records {
+                    assert_eq!(
+                        records.next().unwrap().unwrap().value(),
+                        Some(&DataType::Number(42.0))
+                    );
+                    assert!(records.next().is_none());
+                }
+            }
+        }
+    }
+}

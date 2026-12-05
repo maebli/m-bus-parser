@@ -17,15 +17,29 @@ pub(crate) fn render_from_bytes(data: &[u8], key: Option<&[u8; 16]>) -> Result<S
         return match &parsed.user_data {
             Some(user_data::UserDataBlock::VariableDataStructureWithLongTplHeader {
                 long_tpl_header,
+                variable_data_block,
                 ..
             }) => {
-                // Keep the established wired byte stream when no key is
-                // requested, including meters whose configuration bits claim
-                // encryption while their records remain parseable.
                 if key.is_none() {
+                    let short = &long_tpl_header.short_tpl_header;
+                    let legacy_signature = matches!(short.control_information, 0x72 | 0x76)
+                        && matches!(
+                            short.configuration_field.security_mode(),
+                            m_bus_core::SecurityMode::Reserved6
+                                | m_bus_core::SecurityMode::Reserved11
+                                | m_bus_core::SecurityMode::Reserved12
+                                | m_bus_core::SecurityMode::Reserved14
+                                | m_bus_core::SecurityMode::ReservedHigher(_)
+                        );
+                    let legacy_records = legacy_signature.then(|| {
+                        user_data::parse_data_records_with_header(
+                            variable_data_block,
+                            long_tpl_header,
+                        )
+                    });
                     Ok(render_variable(
                         long_tpl_header,
-                        parsed.data_records.as_ref(),
+                        parsed.data_records.as_ref().or(legacy_records.as_ref()),
                     ))
                 } else {
                     render_with_optional_decryption(
