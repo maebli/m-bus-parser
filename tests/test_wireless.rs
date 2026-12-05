@@ -452,3 +452,76 @@ mod tests {
         }
     }
 }
+
+#[test]
+fn wireless_device_type_depends_on_techem_address_and_proprietary_ci() {
+    for (manufacturer, medium, ci, expected) in [
+        (
+            [0x72, 0x04],
+            0x37,
+            0xA0,
+            DeviceType::RadioConverterMeterSide,
+        ),
+        (
+            [0x72, 0x84],
+            0x37,
+            0xAF,
+            DeviceType::RadioConverterMeterSide,
+        ),
+        ([0x68, 0x50], 0x80, 0xA0, DeviceType::HeatCostAllocator),
+        ([0x68, 0xD0], 0x62, 0xAF, DeviceType::WarmWaterMeter),
+        (
+            [0x68, 0x50],
+            0x37,
+            0x9F,
+            DeviceType::RadioConverterMeterSide,
+        ),
+        (
+            [0x68, 0xD0],
+            0x37,
+            0xB0,
+            DeviceType::RadioConverterMeterSide,
+        ),
+    ] {
+        let [manufacturer_low, manufacturer_high] = manufacturer;
+        let header = [
+            10,
+            0x44,
+            manufacturer_low,
+            manufacturer_high,
+            0x78,
+            0x56,
+            0x34,
+            0x12,
+            0x10,
+            medium,
+        ];
+        let logical = [header.as_slice(), &[ci]].concat();
+        let compatible = MbusData::<WirelessFrame>::try_from(logical.as_slice()).unwrap();
+
+        let raw = [
+            header.as_slice(),
+            &wireless_mbus_link_layer::crc16_en13757(&header).to_be_bytes(),
+            &[ci],
+            &wireless_mbus_link_layer::crc16_en13757(&[ci]).to_be_bytes(),
+        ]
+        .concat();
+        let strict = m_bus_parser::FormatAFrame::new_strict(&raw).unwrap();
+        let normalized: Vec<_> = strict.bytes().collect();
+        let strict = MbusData::<WirelessFrame>::from_crc_free(&normalized).unwrap();
+        assert_eq!(
+            [
+                compatible.frame.manufacturer_id.device_type,
+                strict.frame.manufacturer_id.device_type
+            ],
+            [expected; 2]
+        );
+        assert_eq!(
+            [
+                compatible.frame.manufacturer_id.is_unique_globally,
+                strict.frame.manufacturer_id.is_unique_globally
+            ],
+            [manufacturer_high < 0x80; 2]
+        );
+    }
+}
