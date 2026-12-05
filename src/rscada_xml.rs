@@ -6,7 +6,6 @@
 
 use crate::mbus_data::{normalized_wireless_frame, MbusData};
 use crate::user_data::{self, data_information::DataType};
-use wired_mbus_link_layer as frames;
 use wireless_mbus_link_layer as wireless;
 
 const XML_PROCESSING_INSTRUCTION: &str = "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n";
@@ -14,7 +13,7 @@ const XML_PROCESSING_INSTRUCTION: &str = "<?xml version=\"1.0\" encoding=\"ISO-8
 /// Render a raw wired frame in the byte-compatible libmbus vocabulary, or a
 /// wireless frame in the same documented project vocabulary.
 pub(crate) fn render_from_bytes(data: &[u8], key: Option<&[u8; 16]>) -> Result<String, String> {
-    if let Ok(parsed) = MbusData::<frames::WiredFrame>::try_from(data) {
+    if let Ok(parsed) = MbusData::from_complete_wired(data) {
         return match &parsed.user_data {
             Some(user_data::UserDataBlock::VariableDataStructureWithLongTplHeader {
                 long_tpl_header,

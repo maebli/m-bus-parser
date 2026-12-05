@@ -854,7 +854,7 @@ fn decode_bytes_with_session(
         return Ok(decoded);
     }
 
-    let wired_error = match MbusData::<wired::WiredFrame>::try_from(data) {
+    let wired_error = match MbusData::from_complete_wired(data) {
         Ok(mut parsed) => {
             let mut decrypted_buffer = [0u8; 512];
             let security = prepare_security(

@@ -5,6 +5,7 @@
 //! UIs to render hex views with hover tooltips, coloring by layer, and grouping of
 //! related fields (e.g., all bytes of a data record).
 
+use crate::mbus_data::parse_complete_wired_frame;
 use crate::user_data::data_record::DataRecord;
 use crate::user_data::{LongTplHeader, UserDataBlock};
 use crate::MbusError;
@@ -185,7 +186,7 @@ pub fn annotate_frame(data: &[u8]) -> Result<Vec<ByteSegment>, MbusError> {
 // ── Wired frame annotation ──────────────────────────────────────────────────
 
 fn annotate_wired(data: &[u8]) -> Result<Vec<ByteSegment>, MbusError> {
-    let frame = WiredFrame::try_from(data)?;
+    let frame = parse_complete_wired_frame(data)?;
     let mut segments = Vec::new();
 
     match frame {

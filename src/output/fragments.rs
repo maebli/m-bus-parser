@@ -398,6 +398,9 @@ pub(super) fn detect_bytes(
             }
         }
     }
+    if matches!(data, [0xE5, _, ..]) && complete_wireless_frame(data) {
+        return Ok(None);
+    }
     if let Some(size) = wired_frame_size(data) {
         if data.len() > size
             && data

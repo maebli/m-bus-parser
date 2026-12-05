@@ -68,6 +68,14 @@ impl<'a> TryFrom<&'a [u8]> for MbusData<'a, frames::WiredFrame<'a>> {
 }
 
 impl<'a> MbusData<'a, frames::WiredFrame<'a>> {
+    #[cfg(feature = "std")]
+    pub(crate) fn from_complete_wired(data: &'a [u8]) -> Result<Self, MbusError> {
+        Ok(Self::from_wired_frame_with(
+            parse_complete_wired_frame(data)?,
+            user_data::parse_application_layer,
+        ))
+    }
+
     pub fn parse_strict_afl(data: &'a [u8]) -> Result<Self, MbusError> {
         Self::from_wired_frame_with(
             frames::WiredFrame::try_from(data)?,
@@ -194,6 +202,16 @@ fn clean_and_convert(input: &str) -> Vec<u8> {
             u8::from_str_radix(byte_str, 16).unwrap_or_default()
         })
         .collect()
+}
+
+#[cfg(feature = "std")]
+pub(crate) fn parse_complete_wired_frame(
+    data: &[u8],
+) -> Result<frames::WiredFrame<'_>, m_bus_core::FrameError> {
+    if matches!(data, [0xE5, _, ..]) {
+        return Err(m_bus_core::FrameError::WrongLengthIndication);
+    }
+    frames::WiredFrame::try_from(data)
 }
 
 #[cfg(feature = "std")]
@@ -639,7 +657,7 @@ fn parse_frame_output(
     let _ = key;
 
     // Try wired first
-    if let Ok(mut parsed) = MbusData::<frames::WiredFrame>::try_from(data.as_slice()) {
+    if let Ok(mut parsed) = MbusData::from_complete_wired(data.as_slice()) {
         let encrypted = user_data_is_encrypted(parsed.user_data.as_ref());
         let mut decrypted = false;
         #[cfg(feature = "decryption-api")]
@@ -953,7 +971,7 @@ pub fn parse_to_mermaid(input: &str, _key: Option<&[u8; 16]>) -> String {
     let data = clean_and_convert(input);
 
     // Try wired first
-    if let Ok(parsed_data) = MbusData::<frames::WiredFrame>::try_from(data.as_slice()) {
+    if let Ok(parsed_data) = MbusData::from_complete_wired(data.as_slice()) {
         let mut out = String::from("flowchart TD\n");
         let mut styles = String::new();
 
@@ -1404,7 +1422,7 @@ fn replace_encrypted_payload_segments(
         *segments = rewritten;
         true
     };
-    if let Ok(parsed) = MbusData::<frames::WiredFrame>::try_from(display_data) {
+    if let Ok(parsed) = MbusData::from_complete_wired(display_data) {
         if replace_message(segments, parsed.user_data.as_ref()) {
             return;
         }
@@ -1436,7 +1454,7 @@ fn replace_encrypted_payload_segments(
 
 #[cfg(all(feature = "std", feature = "decryption-api"))]
 fn decrypted_wired_hexview_data(data: &[u8], key: &[u8; 16]) -> Option<Vec<u8>> {
-    let parsed_data = MbusData::<frames::WiredFrame>::try_from(data).ok()?;
+    let parsed_data = MbusData::from_complete_wired(data).ok()?;
     let user_data = parsed_data.user_data.as_ref()?;
     let variable_data_len = user_data.variable_data_len();
     if variable_data_len == 0 {
