@@ -4,7 +4,7 @@
 #include <errno.h>
 
 struct comparison_decoded { uint32_t records, errors; };
-extern struct comparison_decoded comparison_decode(const unsigned char *, size_t);
+extern struct comparison_decoded comparison_decode(const unsigned char *, size_t, unsigned);
 #include "fixtures.h"
 
 /* No interrupts or background tasks. The watermark covers only the decoder
@@ -32,7 +32,7 @@ static void report(const char *key, uint32_t number) {
 }
 static void decode_one(void) {
     const struct fixture *frame = &fixtures[frame_index];
-    result = comparison_decode(frame->data, frame->length);
+    result = comparison_decode(frame->data, frame->length, frame->legacy_plaintext);
 }
 /* Switch to the watermark stack without spilling any reporting/harness state
  * onto it. r4/r5 are callee-saved by the ABI, including across decode_one. */

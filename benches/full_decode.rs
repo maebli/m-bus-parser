@@ -10,7 +10,7 @@ pub struct Decoded {
 }
 
 #[inline(never)]
-pub fn decode<const LEGACY_PLAINTEXT: bool>(data: &[u8]) -> Decoded {
+pub fn decode(data: &[u8], legacy_plaintext: bool) -> Decoded {
     let mut result = Decoded::default();
     let parsed = match MbusData::<WiredFrame>::try_from(data) {
         Ok(parsed) => parsed,
@@ -30,7 +30,7 @@ pub fn decode<const LEGACY_PLAINTEXT: bool>(data: &[u8]) -> Decoded {
     ) {
         result.records += 2;
     }
-    let records = if LEGACY_PLAINTEXT {
+    let records = if legacy_plaintext {
         let Some(UserDataBlock::VariableDataStructureWithLongTplHeader {
             variable_data_block,
             long_tpl_header,
