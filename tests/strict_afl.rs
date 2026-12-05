@@ -340,9 +340,13 @@ fn ell_ii_record_availability_uses_the_session_encryption_bits() {
                 decoded.security.payload_protection,
                 if encrypted { "encrypted" } else { "cleartext" }
             );
+            assert_eq!(decoded.transport.header_kind.as_deref(), Some("ell"));
             assert_eq!(decoded.records.len(), usize::from(!encrypted));
             let xml = m_bus_parser::serialize_mbus_data(&hex::encode(&bytes), "xml", None);
             assert!(xml.contains("<SlaveInformation>"));
+            assert!(xml.contains("<AccessNumber>39</AccessNumber>"));
+            assert!(!xml.contains("<Status>"));
+            assert!(!xml.contains("<Signature>"));
             assert_eq!(xml.contains("<DataRecord"), !encrypted);
             let segments = annotate_frame(&bytes).unwrap();
             assert_eq!(
@@ -443,6 +447,48 @@ fn plaintext_ell_ii_decodes_a_real_inner_ci_before_records() {
     assert_eq!(ell.access_number, 0x27);
     assert_eq!(short_tpl_header.access_number, 0x91);
     assert_eq!(variable_data_block, [0x01, 0x13, 0x2a]);
+
+    #[cfg(feature = "std")]
+    {
+        use m_bus_parser::{
+            annotate::{annotate_frame, SegmentKind},
+            decode_bytes, DecodeOptions,
+        };
+
+        let segments = annotate_frame(&bytes).unwrap();
+        assert!(segments
+            .iter()
+            .any(|item| item.kind == SegmentKind::CiField && item.start == 19 && item.end == 20));
+        assert!(segments.iter().any(|item| {
+            item.kind == SegmentKind::EncryptedPayload && item.start == 24 && item.end == 27
+        }));
+        assert!(!segments.iter().any(|item| item.kind == SegmentKind::Dif));
+        let decoded = decode_bytes(&bytes, &DecodeOptions::default()).unwrap();
+        assert_eq!(decoded.transport.header_kind.as_deref(), Some("short_tpl"));
+        assert!(decoded
+            .transport
+            .access_numbers
+            .iter()
+            .any(|access| { access.source == "tpl.short" && access.value == 0x91 }));
+        let xml = m_bus_parser::serialize_mbus_data(&hex::encode(&bytes), "xml", None);
+        assert!(xml.contains("<AccessNumber>145</AccessNumber>"));
+        assert!(xml.contains("<Status>00</Status>"));
+        assert!(xml.contains("<Signature>0510</Signature>"));
+        assert!(!xml.contains("<DataRecord"));
+    }
+
+    let compact = clear_ell_ii(&[0x79, 0x34, 0x12, 0x78, 0x56, 0x01]);
+    for parsed in [
+        parse_application_layer(&compact),
+        parse_application_layer_strict_afl(&compact),
+    ] {
+        let UserDataBlock::ApplicationMessage(message) = parsed.unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(message.control_information, 0x79);
+        assert_eq!(message.payload, [0x34, 0x12, 0x78, 0x56, 0x01]);
+        assert_eq!(message.extended_link_layer.unwrap().access_number, 0x27);
+    }
 }
 
 #[test]
@@ -468,6 +514,17 @@ fn plaintext_ell_ii_keeps_inner_errors_and_limits_wrappers() {
             Err(expected)
         );
     }
+    #[cfg(feature = "std")]
+    {
+        use m_bus_parser::annotate::{annotate_frame, SegmentKind};
+
+        let malformed = clear_ell_ii(&[0x72]);
+        let bytes = wireless_frame(&malformed);
+        assert!(annotate_frame(&bytes).unwrap().iter().any(|item| {
+            item.kind == SegmentKind::Unknown && item.start == 19 && item.end == 20
+        }));
+    }
+
     let empty = clear_ell_ii(&[]);
     assert!(parse_application_layer(&empty).is_ok());
     assert_eq!(
