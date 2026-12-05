@@ -775,10 +775,11 @@ impl<'a> UserDataBlock<'a> {
                 long_tpl_header,
             )),
             Self::VariableDataStructureWithShortTplHeader {
-                short_tpl_header,
                 variable_data_block,
                 ..
-            } if !short_tpl_header.is_encrypted() => Some(parse_data_records(variable_data_block)),
+            } if self.is_encrypted() == Some(false) => {
+                Some(parse_data_records(variable_data_block))
+            }
             Self::VariableDataStructureWithoutTplHeader {
                 variable_data_block,
                 ..
@@ -794,8 +795,16 @@ impl<'a> UserDataBlock<'a> {
                 long_tpl_header, ..
             } => Some(long_tpl_header.is_encrypted()),
             Self::VariableDataStructureWithShortTplHeader {
-                short_tpl_header, ..
-            } => Some(short_tpl_header.is_encrypted()),
+                extended_link_layer,
+                short_tpl_header,
+                ..
+            } => {
+                let ell_encrypted = match extended_link_layer {
+                    Some(ell) => ell.is_encrypted(),
+                    None => false,
+                };
+                Some(ell_encrypted || short_tpl_header.is_encrypted())
+            }
             Self::ApplicationMessage(message) => Some(message.transport_header.is_encrypted()),
             _ => None,
         }

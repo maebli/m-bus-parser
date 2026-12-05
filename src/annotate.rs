@@ -763,7 +763,21 @@ pub(crate) fn annotate_application_layer(
             let remaining = &app_data[total_header..];
             let remaining_base = base + total_header;
             if !remaining.is_empty() {
-                annotate_data_records(segments, remaining_base, remaining);
+                if block
+                    .as_ref()
+                    .is_ok_and(|block| block.is_encrypted() == Some(true))
+                {
+                    segments.push(ByteSegment {
+                        start: remaining_base,
+                        end: remaining_base + remaining.len(),
+                        kind: SegmentKind::EncryptedPayload,
+                        detail: Cow::Borrowed("Encrypted variable data"),
+                        group: None,
+                        layer: Layer::RecordField,
+                    });
+                } else {
+                    annotate_data_records(segments, remaining_base, remaining);
+                }
             }
         }
 

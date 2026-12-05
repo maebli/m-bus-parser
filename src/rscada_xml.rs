@@ -240,19 +240,10 @@ fn render_wireless_with_optional_decryption(
     signature: Option<u16>,
     key: Option<&[u8; 16]>,
 ) -> Result<String, String> {
-    let encrypted = match &parsed.user_data {
-        Some(user_data::UserDataBlock::VariableDataStructureWithShortTplHeader {
-            extended_link_layer,
-            short_tpl_header,
-            ..
-        }) => {
-            extended_link_layer
-                .as_ref()
-                .is_some_and(|ell| ell.encryption.is_some())
-                || short_tpl_header.is_encrypted()
-        }
-        _ => false,
-    };
+    let encrypted = parsed
+        .user_data
+        .as_ref()
+        .is_some_and(|block| block.is_encrypted() == Some(true));
     if !encrypted {
         return Ok(render_wireless_variable(
             &parsed.frame.manufacturer_id,

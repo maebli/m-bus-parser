@@ -1337,12 +1337,12 @@ fn security_fields(
         }) => {
             let ell_encrypted = extended_link_layer
                 .as_ref()
-                .is_some_and(|ell| ell.encryption.is_some());
+                .is_some_and(user_data::extended_link_layer::ExtendedLinkLayer::is_encrypted);
             let mode = short_tpl_header.configuration_field.security_mode();
-            if ell_encrypted && !short_tpl_header.is_encrypted() {
+            if ell_encrypted {
                 (true, None, true)
             } else {
-                (short_tpl_header.is_encrypted(), Some(mode), ell_encrypted)
+                (short_tpl_header.is_encrypted(), Some(mode), false)
             }
         }
         _ => (false, None, false),

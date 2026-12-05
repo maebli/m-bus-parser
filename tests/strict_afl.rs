@@ -261,3 +261,88 @@ fn public_frame_decoders_only_offer_records_for_plaintext() {
         }
     }
 }
+
+#[test]
+fn ell_ii_record_availability_uses_the_session_encryption_bits() {
+    use m_bus_parser::{
+        mbus_data::MbusData, user_data::data_information::DataType, user_data::UserDataBlock,
+        WirelessFrame,
+    };
+
+    let payload = [0x01, 0x13, 0x2a];
+    for enc in 0..=7 {
+        let encrypted = enc != 0;
+        let application = [
+            &[
+                0x8d,
+                0x20,
+                0x27,
+                0xe1,
+                0x02,
+                0xf3,
+                0x04 | (enc << 5),
+                0x34,
+                0x12,
+            ],
+            payload.as_slice(),
+        ]
+        .concat();
+        let bytes = wireless_frame(&application);
+        for parsed in [
+            MbusData::<WirelessFrame>::try_from(bytes.as_slice()).unwrap(),
+            MbusData::<WirelessFrame>::from_crc_free(&bytes).unwrap(),
+            MbusData::<WirelessFrame>::parse_strict_afl(&bytes).unwrap(),
+        ] {
+            let block = parsed.user_data.unwrap();
+            assert_eq!(block.is_encrypted(), Some(encrypted));
+            assert_eq!(block.data_records().is_some(), !encrypted);
+            assert_eq!(parsed.data_records.is_some(), !encrypted);
+            let UserDataBlock::VariableDataStructureWithShortTplHeader {
+                variable_data_block,
+                ..
+            } = block
+            else {
+                unreachable!();
+            };
+            assert_eq!(variable_data_block, &payload);
+            if let Some(mut records) = parsed.data_records {
+                assert_eq!(
+                    records.next().unwrap().unwrap().value(),
+                    Some(&DataType::Number(42.0))
+                );
+                assert!(records.next().is_none());
+            }
+        }
+
+        #[cfg(feature = "std")]
+        {
+            use m_bus_parser::{
+                annotate::{annotate_frame, SegmentKind},
+                decode_bytes, DecodeOptions,
+            };
+
+            let decoded = decode_bytes(&bytes, &DecodeOptions::default()).unwrap();
+            assert_eq!(
+                decoded.security.payload_protection,
+                if encrypted { "encrypted" } else { "cleartext" }
+            );
+            assert_eq!(decoded.records.len(), usize::from(!encrypted));
+            let xml = m_bus_parser::serialize_mbus_data(&hex::encode(&bytes), "xml", None);
+            assert!(xml.contains("<SlaveInformation>"));
+            assert_eq!(xml.contains("<DataRecord"), !encrypted);
+            let segments = annotate_frame(&bytes).unwrap();
+            assert_eq!(
+                segments
+                    .iter()
+                    .any(|item| item.kind == SegmentKind::EncryptedPayload
+                        && item.start == 19
+                        && item.end == 22),
+                encrypted
+            );
+            assert_eq!(
+                segments.iter().any(|item| item.kind == SegmentKind::Dif),
+                !encrypted
+            );
+        }
+    }
+}
