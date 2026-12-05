@@ -9,7 +9,7 @@ pub unsafe extern "C" fn comparison_decode(
     bytes: *const u8,
     length: usize,
 ) -> full_decode::Decoded {
-    full_decode::decode(core::slice::from_raw_parts(bytes, length))
+    full_decode::decode::<false>(core::slice::from_raw_parts(bytes, length))
 }
 
 #[panic_handler]

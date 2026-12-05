@@ -44,6 +44,18 @@ struct Fixture {
     name: String,
     bytes: Vec<u8>,
     expected_records: u32,
+    legacy_plaintext: bool,
+}
+
+impl Fixture {
+    fn decode(&self) -> full_decode::Decoded {
+        let bytes = black_box(self.bytes.as_slice());
+        if self.legacy_plaintext {
+            full_decode::decode::<true>(bytes)
+        } else {
+            full_decode::decode::<false>(bytes)
+        }
+    }
 }
 
 // Stable symbols let Callgrind count only the workload and its callees.
@@ -51,7 +63,7 @@ struct Fixture {
 #[inline(never)]
 fn instruction_rust(fixtures: &[Fixture]) {
     for fixture in fixtures {
-        black_box(full_decode::decode(black_box(&fixture.bytes)));
+        black_box(fixture.decode());
     }
 }
 
@@ -76,19 +88,26 @@ fn benchmarks(c: &mut Criterion) {
     assert!(!paths.is_empty());
     let fixtures: Vec<_> = paths
         .iter()
-        .map(|p| Fixture {
-            name: p.file_stem().unwrap().to_str().unwrap().into(),
-            expected_records: fs::read_to_string(p.with_extension("norm.xml"))
-                .unwrap()
-                .matches("<DataRecord ")
-                .count() as u32,
-            bytes: hex::decode(
-                fs::read_to_string(p)
+        .map(|p| {
+            let name = p.file_stem().unwrap().to_str().unwrap();
+            Fixture {
+                name: name.into(),
+                legacy_plaintext: matches!(
+                    name,
+                    "amt_calec_mb" | "example_data_01" | "example_data_02"
+                ),
+                expected_records: fs::read_to_string(p.with_extension("norm.xml"))
                     .unwrap()
-                    .split_whitespace()
-                    .collect::<String>(),
-            )
-            .unwrap(),
+                    .matches("<DataRecord ")
+                    .count() as u32,
+                bytes: hex::decode(
+                    fs::read_to_string(p)
+                        .unwrap()
+                        .split_whitespace()
+                        .collect::<String>(),
+                )
+                .unwrap(),
+            }
         })
         .collect();
     let options = RenderOptions::default();
@@ -171,7 +190,7 @@ fn benchmarks(c: &mut Criterion) {
 
     let mut counts = Vec::new();
     for fixture in &fixtures {
-        let rust = full_decode::decode(&fixture.bytes);
+        let rust = fixture.decode();
         // SAFETY: the pinned parser reads a valid slice; result is a repr(C) pair.
         let c = unsafe { comparison_decode(fixture.bytes.as_ptr(), fixture.bytes.len()) };
         let rust_errors = if matches!(fixture.name.as_str(), "ELS_Elster-F96-Plus" | "abb_f95") {
@@ -219,7 +238,7 @@ fn benchmarks(c: &mut Criterion) {
     group.bench_function("rust", |b| {
         b.iter(|| {
             for fixture in &fixtures {
-                black_box(full_decode::decode(black_box(&fixture.bytes)));
+                black_box(fixture.decode());
             }
         })
     });
