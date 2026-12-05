@@ -133,3 +133,42 @@ fn type_j_time_consumes_three_bytes_and_preserves_the_following_record() {
     assert_eq!(next.value(), Some(&DataType::Number(42.0)));
     assert!(records.next().is_none());
 }
+
+#[test]
+fn public_record_parser_accepts_ten_difes_and_rejects_eleven() {
+    use m_bus_application_layer::{
+        data_information::{DataInformationError, DataType},
+        data_record::DataRecord,
+        variable_user_data::DataRecordError,
+    };
+
+    let mut ten = vec![0x81];
+    ten.extend([0x80; 9]);
+    ten.extend([0x11, 0x13, 0x2A]);
+    let record = DataRecord::try_from(ten.as_slice()).unwrap();
+    assert_eq!(record.raw_bytes(), ten.as_slice());
+    assert_eq!(record.data_record_header.get_size(), 12);
+    let info = record.data_information().unwrap();
+    assert_eq!(info.storage_number, 1 << 37);
+    assert_eq!(info.tariff, 1 << 18);
+    assert_eq!(record.value(), Some(&DataType::Number(42.0)));
+
+    let mut truncated = vec![0x81];
+    truncated.extend([0x80; 9]);
+    assert_eq!(
+        DataRecord::try_from(truncated.as_slice()),
+        Err(DataRecordError::DataInformationError(
+            DataInformationError::DataTooShort
+        ))
+    );
+
+    let mut eleven = vec![0x81];
+    eleven.extend([0x80; 10]);
+    eleven.extend([0x11, 0x13, 0x2A]);
+    assert_eq!(
+        DataRecord::try_from(eleven.as_slice()),
+        Err(DataRecordError::DataInformationError(
+            DataInformationError::DataTooLong
+        ))
+    );
+}

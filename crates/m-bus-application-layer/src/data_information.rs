@@ -100,7 +100,7 @@ impl<'a> TryFrom<&'a [u8]> for DataInformationBlock<'a> {
 
         let length = data.iter().take_while(|&&u8| u8 & 0x80 != 0).count();
         let offset = length + 1;
-        if offset > MAXIMUM_DATA_INFORMATION_SIZE {
+        if offset > MAXIMUM_DATA_INFORMATION_EXTENSIONS {
             return Err(DataInformationError::DataTooLong);
         }
         Ok(DataInformationBlock {
@@ -156,7 +156,7 @@ impl std::fmt::Display for DataInformation {
     }
 }
 
-const MAXIMUM_DATA_INFORMATION_SIZE: usize = 11;
+const MAXIMUM_DATA_INFORMATION_EXTENSIONS: usize = 10;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -211,7 +211,7 @@ impl TryFrom<&DataInformationBlock<'_>> for DataInformation {
         if let Some(difes) = possible_difes {
             let mut tariff_index = 0;
             for (device_index, dife) in difes.clone().enumerate() {
-                if extension_index > MAXIMUM_DATA_INFORMATION_SIZE {
+                if extension_index > MAXIMUM_DATA_INFORMATION_EXTENSIONS {
                     return Err(DataInformationError::DataTooLong);
                 }
                 let dife = dife.data;
@@ -1277,6 +1277,22 @@ mod tests {
     }
 
     #[test]
+    fn metadata_rejects_a_manually_constructed_block_with_eleven_difes() {
+        let mut extensions = [0x80; 11];
+        extensions[10] = 0;
+        let block = DataInformationBlock {
+            data_information_field: DataInformationField::from(0x81),
+            data_information_field_extension: Some(DataInformationFieldExtensions::new(
+                &extensions,
+            )),
+        };
+        assert_eq!(
+            DataInformation::try_from(&block),
+            Err(DataInformationError::DataTooLong)
+        );
+    }
+
+    #[test]
     fn test_data_information() {
         let data = [0x13_u8];
         let result = DataInformationBlock::try_from(data.as_slice());
@@ -1298,7 +1314,7 @@ mod tests {
     #[test]
     fn unextended_dif_does_not_interpret_following_bytes_as_extensions() {
         for dif in 0..=0x7f {
-            let mut bytes = [0xff; MAXIMUM_DATA_INFORMATION_SIZE + 3];
+            let mut bytes = [0xff; MAXIMUM_DATA_INFORMATION_EXTENSIONS + 3];
             bytes[0] = dif;
             let block = DataInformationBlock::try_from(bytes.as_slice()).unwrap();
             assert_eq!(block.data_information_field.data, dif);
