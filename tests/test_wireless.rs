@@ -525,3 +525,58 @@ fn wireless_device_type_depends_on_techem_address_and_proprietary_ci() {
         );
     }
 }
+
+#[test]
+fn wireless_device_types_expose_oms_assignments_without_changing_wire_codes() {
+    use m_bus_parser::OmsDeviceType;
+
+    for (code, legacy, oms) in [
+        (
+            0x1D,
+            DeviceType::ReservedSensor(0x1D),
+            OmsDeviceType::CarbonMonoxideAlarm,
+        ),
+        (
+            0x1E,
+            DeviceType::ReservedSensor(0x1E),
+            OmsDeviceType::HeatAlarm,
+        ),
+        (
+            0x1F,
+            DeviceType::ReservedSensor(0x1F),
+            OmsDeviceType::SensorDevice,
+        ),
+        (
+            0x30,
+            DeviceType::ServiceTool,
+            OmsDeviceType::ReservedSystem(0x30),
+        ),
+        (
+            0x34,
+            DeviceType::ReservedSystem(0x34),
+            OmsDeviceType::ReservedSystem(0x34),
+        ),
+        (
+            0x37,
+            DeviceType::RadioConverterMeterSide,
+            OmsDeviceType::Base(DeviceType::RadioConverterMeterSide),
+        ),
+    ] {
+        let bytes = [
+            10, 0x44, 0x72, 0x04, 0x78, 0x56, 0x34, 0x12, 0x10, code, 0x78,
+        ];
+        let frame = MbusData::<WirelessFrame>::from_crc_free(&bytes)
+            .unwrap()
+            .frame;
+        assert_eq!(frame.manufacturer_id.device_type, legacy);
+        assert_eq!(frame.manufacturer_id.device_type.oms_type(), oms);
+        assert_eq!(u8::from(frame.manufacturer_id.device_type), code);
+        assert_eq!(u8::from(oms), code);
+    }
+
+    for code in 0..=u8::MAX {
+        let device = DeviceType::from(code);
+        assert_eq!(u8::from(device), code);
+        assert_eq!(u8::from(device.oms_type()), code);
+    }
+}
