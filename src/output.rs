@@ -2421,6 +2421,12 @@ fn quantity_name(label: &ValueLabel) -> String {
         ValueLabel::PhaseUtoU => "Phase U-to-U".to_string(),
         ValueLabel::PhaseUtoI => "Phase U-to-I".to_string(),
         ValueLabel::PhaseItoU => "Phase I-to-U".to_string(),
+        ValueLabel::Pm1MassConcentration => "PM1 mass concentration".to_string(),
+        ValueLabel::Pm2_5MassConcentration => "PM2.5 mass concentration".to_string(),
+        ValueLabel::Pm10MassConcentration => "PM10 mass concentration".to_string(),
+        ValueLabel::Pm1CountConcentration => "PM1 count concentration".to_string(),
+        ValueLabel::Pm2_5CountConcentration => "PM2.5 count concentration".to_string(),
+        ValueLabel::Pm10CountConcentration => "PM10 count concentration".to_string(),
         _ => sentence_case_identifier(&format!("{label:?}")),
     }
 }
@@ -2963,6 +2969,13 @@ fn ucum_component(unit: &Unit) -> Option<String> {
         UnitName::AmericanGallon => "[gal_us]",
         UnitName::BritishThermalUnit => "[Btu_IT]",
         UnitName::Calorie => "cal",
+        UnitName::PartsPerMillion => "[ppm]",
+        UnitName::PartsPerBillion => "[ppb]",
+        UnitName::Microgram => "ug",
+        UnitName::Lux => "lx",
+        UnitName::Candela => "cd",
+        UnitName::Millimeter => "mm",
+        UnitName::PH => "[pH]",
         _ => return None,
     };
     if unit.exponent == 1 {

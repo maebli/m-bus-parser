@@ -431,3 +431,47 @@ fn one_wireless_telegram_is_a_complete_capture_but_one_afl_fragment_is_not() {
     let error = m_bus_parser::decode_fragment_frames(&[&first_fragment], &options).unwrap_err();
     assert_eq!(error.code(), "fragment.invalid");
 }
+
+#[test]
+fn oms_nested_sensor_readings_use_declared_units_and_decimal_scales() {
+    for (record, label, unit, value) in [
+        ("01FDFD102A", "Carbon dioxide concentration", "[ppm]", "42"),
+        (
+            "01FDFD152A",
+            "Volatile organic compound concentration",
+            "[ppb]",
+            "420",
+        ),
+        ("01FDFD182A", "PM1 mass concentration", "ug.m-3", "42"),
+        ("01FDFD192A", "PM2.5 mass concentration", "ug.m-3", "42"),
+        ("01FDFD1A2A", "PM10 mass concentration", "ug.m-3", "42"),
+        ("01FDFD1C2A", "PM1 count concentration", "m-3", "4200000"),
+        ("01FDFD1D2A", "PM2.5 count concentration", "m-3", "4200000"),
+        ("01FDFD1E2A", "PM10 count concentration", "m-3", "4200000"),
+        ("01FDFD1F2A", "Illuminance", "lx", "42"),
+        ("01FDFD202A", "Luminous intensity", "cd", "42"),
+        ("01FDFD232A", "Rainfall", "L.mm-2", "42"),
+        ("01FDFD242A", "Sound level", "dB(A)", "42"),
+        ("01FDFD252A", "Turbidity", "FNU", "42"),
+        ("01FDFDA5772A", "Turbidity", "FNU", "420"),
+        ("01FDFD272A", "Acidity", "[pH]", "4.2"),
+        ("01FDFD3E2A", "Moisture level", "%", "42"),
+        ("01FDFDBE772A", "Moisture level", "%", "420"),
+    ] {
+        let decoded = readings(&format!("{record}011309"));
+        assert_eq!(decoded.decode_state, "complete", "{record}");
+        assert_eq!(decoded.records.len(), 2, "{record}");
+        assert_eq!(decoded.records[0].quantities, [label], "{record}");
+        assert_eq!(decoded.records[0].unit.as_deref(), Some(unit), "{record}");
+        assert_eq!(
+            decoded.records[0].value.value,
+            Some(json!(value)),
+            "{record}"
+        );
+        assert_eq!(
+            decoded.records[1].value.value,
+            Some(json!("0.009")),
+            "{record}"
+        );
+    }
+}

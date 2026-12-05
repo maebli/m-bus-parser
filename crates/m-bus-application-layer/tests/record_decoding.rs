@@ -172,3 +172,241 @@ fn public_record_parser_accepts_ten_difes_and_rejects_eleven() {
         ))
     );
 }
+
+#[cfg(feature = "oms-gen5")]
+#[test]
+fn nested_oms_sensor_selector_is_consumed_before_value_and_modifiers() {
+    use m_bus_application_layer::value_information::{Unit, UnitName, ValueLabel};
+
+    let data = [0x01, 0xFD, 0xFD, 0xA5, 0x77, 42, 0x01, 0x13, 9];
+    let mut records = parse_data_records(&data);
+    let record = records.next().unwrap().unwrap();
+    let metadata = record.value_information().unwrap();
+    assert_eq!(metadata.decimal_scale_exponent, 1);
+    assert!(metadata.labels().eq([ValueLabel::Turbidity]));
+    assert!(metadata.units().eq([Unit {
+        name: UnitName::FormazinNephelometricUnit,
+        exponent: 1,
+    }]));
+    assert_eq!(record.raw_bytes(), &data[..6]);
+    assert_eq!(records.next().unwrap().unwrap().raw_bytes(), &data[6..]);
+    assert!(records.next().is_none());
+}
+
+#[cfg(feature = "oms-gen5")]
+#[test]
+fn nested_oms_selectors_expose_quantity_and_preserve_record_bytes() {
+    use m_bus_application_layer::value_information::{UnitName, ValueLabel::*};
+
+    for (selector, label, scale, units) in [
+        (0x01, SubDeviceTypeList, 0, &[][..]),
+        (
+            0x10,
+            CarbonDioxideConcentration,
+            0,
+            &[(UnitName::PartsPerMillion, 1)][..],
+        ),
+        (
+            0x11,
+            CarbonDioxideConcentration,
+            1,
+            &[(UnitName::PartsPerMillion, 1)][..],
+        ),
+        (
+            0x12,
+            CarbonMonoxideConcentration,
+            0,
+            &[(UnitName::PartsPerMillion, 1)][..],
+        ),
+        (
+            0x13,
+            CarbonMonoxideConcentration,
+            1,
+            &[(UnitName::PartsPerMillion, 1)][..],
+        ),
+        (
+            0x14,
+            VolatileOrganicCompoundConcentration,
+            0,
+            &[(UnitName::PartsPerBillion, 1)][..],
+        ),
+        (
+            0x15,
+            VolatileOrganicCompoundConcentration,
+            1,
+            &[(UnitName::PartsPerBillion, 1)][..],
+        ),
+        (
+            0x16,
+            VolatileOrganicCompoundConcentration,
+            0,
+            &[(UnitName::Microgram, 1), (UnitName::Meter, -3)][..],
+        ),
+        (
+            0x17,
+            ParticleMassConcentration,
+            0,
+            &[(UnitName::Microgram, 1), (UnitName::Meter, -3)][..],
+        ),
+        (
+            0x18,
+            Pm1MassConcentration,
+            0,
+            &[(UnitName::Microgram, 1), (UnitName::Meter, -3)][..],
+        ),
+        (
+            0x19,
+            Pm2_5MassConcentration,
+            0,
+            &[(UnitName::Microgram, 1), (UnitName::Meter, -3)][..],
+        ),
+        (
+            0x1A,
+            Pm10MassConcentration,
+            0,
+            &[(UnitName::Microgram, 1), (UnitName::Meter, -3)][..],
+        ),
+        (
+            0x1B,
+            ParticleCountConcentration,
+            5,
+            &[(UnitName::Meter, -3)][..],
+        ),
+        (0x1C, Pm1CountConcentration, 5, &[(UnitName::Meter, -3)][..]),
+        (
+            0x1D,
+            Pm2_5CountConcentration,
+            5,
+            &[(UnitName::Meter, -3)][..],
+        ),
+        (
+            0x1E,
+            Pm10CountConcentration,
+            5,
+            &[(UnitName::Meter, -3)][..],
+        ),
+        (0x1F, Illuminance, 0, &[(UnitName::Lux, 1)][..]),
+        (0x20, LuminousIntensity, 0, &[(UnitName::Candela, 1)][..]),
+        (
+            0x21,
+            Irradiance,
+            0,
+            &[(UnitName::Watt, 1), (UnitName::Meter, -2)][..],
+        ),
+        (
+            0x22,
+            WindSpeed,
+            0,
+            &[(UnitName::Meter, 1), (UnitName::Second, -1)][..],
+        ),
+        (
+            0x23,
+            Rainfall,
+            0,
+            &[(UnitName::Liter, 1), (UnitName::Millimeter, -2)][..],
+        ),
+        (0x24, SoundLevel, 0, &[(UnitName::DecibelAWeighted, 1)][..]),
+        (
+            0x25,
+            Turbidity,
+            0,
+            &[(UnitName::FormazinNephelometricUnit, 1)][..],
+        ),
+        (0x26, Reserved, 0, &[][..]),
+        (0x27, Acidity, -1, &[(UnitName::PH, 1)][..]),
+        (0x2C, RemovalCount, 0, &[][..]),
+        (0x2D, TestButtonOperationCount, 0, &[][..]),
+        (0x2E, AlarmCount, 0, &[][..]),
+        (0x2F, AlarmMuteOperationCount, 0, &[][..]),
+        (0x30, ObstacleDetectionCount, 0, &[][..]),
+        (0x31, SmokeEntryBlockageCount, 0, &[][..]),
+        (0x32, SmokeChamberDefectCount, 0, &[][..]),
+        (0x33, FailedSelfTestCount, 0, &[][..]),
+        (0x34, SounderDefectCount, 0, &[][..]),
+        (0x38, BatteryLevel, 0, &[(UnitName::Percent, 1)][..]),
+        (
+            0x39,
+            SmokeChamberPollution,
+            0,
+            &[(UnitName::Percent, 1)][..],
+        ),
+        (0x3A, Distance, 0, &[][..]),
+        (0x3B, Distance, 0, &[][..]),
+        (0x3E, MoistureLevel, 0, &[(UnitName::Percent, 1)][..]),
+        (0x40, PressureStatus, 0, &[][..]),
+        (0x41, SmokeAlarmStatus, 0, &[][..]),
+        (0x42, CarbonMonoxideAlarmStatus, 0, &[][..]),
+        (0x43, HeatAlarmStatus, 0, &[][..]),
+        (0x44, DoorWindowLockStatus, 0, &[][..]),
+    ] {
+        let data = [0x01, 0xFD, 0xFD, selector, 42];
+        let record = parse_data_records(&data).next().unwrap().unwrap();
+        let metadata = record.value_information().unwrap();
+        assert!(metadata.labels().eq([label]), "{selector:02X}");
+        assert!(
+            metadata
+                .units()
+                .map(|unit| (unit.name, unit.exponent))
+                .eq(units.iter().copied()),
+            "{selector:02X}"
+        );
+        assert_eq!(metadata.decimal_scale_exponent, scale, "{selector:02X}");
+        assert_eq!(metadata.decimal_offset_exponent, 0, "{selector:02X}");
+        assert_eq!(record.raw_bytes(), &data);
+    }
+}
+
+#[cfg(not(feature = "oms-gen5"))]
+#[test]
+fn legacy_profile_preserves_raw_oms_selector_without_inventing_modifiers() {
+    use m_bus_application_layer::value_information::ValueLabel;
+
+    let data = [0x01, 0xFD, 0xFD, 0xA5, 0x77, 42];
+    let record = parse_data_records(&data).next().unwrap().unwrap();
+    let metadata = record.value_information().unwrap();
+    assert!(metadata.labels().eq([ValueLabel::Reserved]));
+    assert!(metadata.units().next().is_none());
+    assert_eq!(metadata.decimal_scale_exponent, 1);
+    assert_eq!(record.raw_bytes(), &data);
+}
+
+#[test]
+fn remaining_battery_lifetime_preserves_day_month_and_year_units() {
+    use m_bus_application_layer::value_information::{Unit, UnitName, ValueLabel};
+
+    for (data, name) in [
+        (&[0x01, 0xFD, 0x74, 42][..], UnitName::Day),
+        (&[0x01, 0xFD, 0xFD, 0x02, 42][..], UnitName::Month),
+        (&[0x01, 0xFD, 0xFD, 0x03, 42][..], UnitName::Year),
+    ] {
+        let record = parse_data_records(data).next().unwrap().unwrap();
+        let metadata = record.value_information().unwrap();
+        assert!(metadata.labels().eq([ValueLabel::RemainingBatteryLifeTime]));
+        assert!(metadata.units().eq([Unit { name, exponent: 1 }]));
+        assert_eq!(metadata.decimal_scale_exponent, 0);
+        assert_eq!(record.raw_bytes(), data);
+    }
+}
+
+#[test]
+fn adjacent_main_vif_codes_keep_their_own_labels() {
+    use m_bus_application_layer::value_information::ValueLabel;
+
+    for (data, label) in [
+        (
+            &[0x01, 0xFD, 0x73, 42][..],
+            ValueLabel::ListeningWindowManagementData,
+        ),
+        (
+            &[0x01, 0xFD, 0x76, 42][..],
+            ValueLabel::DataContainerForManufacturerSpecificProtocol,
+        ),
+        (
+            &[0x01, 0xFD, 0xFD, 0x00, 42][..],
+            ValueLabel::CurrentlySelectedApplication,
+        ),
+    ] {
+        let record = parse_data_records(data).next().unwrap().unwrap();
+        assert!(record.value_information().unwrap().labels().eq([label]));
+    }
+}
