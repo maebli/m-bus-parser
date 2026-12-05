@@ -6,7 +6,9 @@
 mod rscada_xml;
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
-use m_bus_parser::{mbus_data::MbusData, MbusError, WiredFrame, WirelessFrame};
+use m_bus_parser::{
+    mbus_data::MbusData, user_data::UserDataBlock, MbusError, WiredFrame, WirelessFrame,
+};
 use std::{fs, hint::black_box, path::PathBuf, time::Duration};
 
 #[derive(Clone, Copy)]
@@ -20,6 +22,7 @@ struct Fixture {
     bytes: Vec<u8>,
     protocol: Protocol,
     expected_records: Option<usize>,
+    legacy_plaintext: bool,
     #[cfg(feature = "std")]
     xml: Option<String>,
 }
@@ -89,7 +92,25 @@ impl Fixture {
     fn decode(&self) -> Result<Work, MbusError> {
         let bytes = black_box(self.bytes.as_slice());
         match self.protocol {
-            Protocol::Wired => consume(MbusData::<WiredFrame>::try_from(bytes)?),
+            Protocol::Wired => {
+                let mut parsed = MbusData::<WiredFrame>::try_from(bytes)?;
+                if self.legacy_plaintext {
+                    let Some(UserDataBlock::VariableDataStructureWithLongTplHeader {
+                        variable_data_block,
+                        long_tpl_header,
+                        ..
+                    }) = &parsed.user_data
+                    else {
+                        unreachable!();
+                    };
+                    parsed.data_records =
+                        Some(m_bus_parser::user_data::parse_data_records_with_header(
+                            variable_data_block,
+                            long_tpl_header,
+                        ));
+                }
+                consume(parsed)
+            }
             Protocol::Wireless => consume(MbusData::<WirelessFrame>::try_from(bytes)?),
         }
     }
@@ -118,6 +139,10 @@ fn wired_fixtures() -> Vec<Fixture> {
             #[cfg(feature = "std")]
             let xml = rscada_xml::expected_xml(&name, xml);
             Fixture {
+                legacy_plaintext: matches!(
+                    name.as_str(),
+                    "amt_calec_mb" | "example_data_01" | "example_data_02"
+                ),
                 name,
                 bytes: decode_hex(&fs::read_to_string(&path).unwrap()),
                 protocol: Protocol::Wired,
@@ -143,6 +168,7 @@ fn wireless_fixtures() -> Vec<Fixture> {
             name: format!("vector_{:02}", index + 1),
             bytes: decode_hex(vector["input"].as_str().unwrap()),
             protocol: Protocol::Wireless,
+            legacy_plaintext: false,
             // Only these vectors have a complete, unencrypted numeric reference.
             // The rest still participate in the link-layer benchmark.
             expected_records: (index < 3).then(|| {

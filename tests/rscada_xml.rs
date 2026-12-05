@@ -194,3 +194,52 @@ fn wireless_encrypted_xml_is_header_only_without_key_and_decodes_with_key() {
     assert!(with_key.contains("<DataRecord id=\"0\">"));
     assert!(with_key.contains("<Value>"));
 }
+
+#[test]
+fn legacy_xml_uses_the_variable_response_numeric_byte_order() {
+    for msb_first in [false, true] {
+        let mut application = if msb_first {
+            vec![0x76, 0x12, 0x34, 0x56, 0x78, 0x40, 0x24]
+        } else {
+            vec![0x72, 0x78, 0x56, 0x34, 0x12, 0x24, 0x40]
+        };
+        application.extend([1, 7, 0x10, 0, 0, 0]);
+        for (dif, mode2_bytes) in [
+            (0x02, &[0xFB, 0x2E][..]),
+            (0x05, &[0x3F, 0xC0, 0x00, 0x00]),
+            (0x0A, &[0x12, 0x34]),
+            (0x0A, &[0xF1, 0x23]),
+        ] {
+            application.extend([dif, 0x16]);
+            if msb_first {
+                application.extend_from_slice(mode2_bytes);
+            } else {
+                application.extend(mode2_bytes.iter().rev());
+            }
+        }
+        let length = u8::try_from(application.len() + 2).unwrap();
+        let mut frame = vec![0x68, length, length, 0x68, 0x08, 0x03];
+        frame.extend(application);
+        let checksum = frame.iter().skip(4).copied().fold(0, u8::wrapping_add);
+        frame.extend([checksum, 0x16]);
+
+        let xml = render_hex(
+            &hex::encode(frame),
+            OutputFormat::Xml,
+            &RenderOptions::default(),
+        )
+        .unwrap();
+        let values: Vec<_> = xml
+            .lines()
+            .filter_map(|line| {
+                line.trim()
+                    .strip_prefix("<Value>")?
+                    .strip_suffix("</Value>")
+            })
+            .collect();
+        assert_eq!(
+            values,
+            ["-1234.000000", "1.500000", "1234.000000", "-123.000000"]
+        );
+    }
+}

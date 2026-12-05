@@ -36,7 +36,8 @@ static void consume_record(mbus_record *record, struct comparison_decoded *resul
     }
 }
 
-struct comparison_decoded comparison_decode(const unsigned char *bytes, size_t length) {
+struct comparison_decoded comparison_decode(const unsigned char *bytes, size_t length, unsigned legacy_plaintext) {
+    (void)legacy_plaintext;
     struct comparison_decoded result = {0};
     mbus_frame frame = {0};
     mbus_frame_data data = {0};

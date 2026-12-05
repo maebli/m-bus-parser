@@ -21,15 +21,20 @@ def run(args, env, capture=False):
     return result.stdout.strip() if capture else ""
 
 
-def fixtures(output):
+def fixtures(output, expected):
     paths = sorted((ROOT / "tests/rscada/test-frames").glob("*.hex"))
     assert paths, "empty corpus"
-    lines = ["struct fixture {const unsigned char *data; unsigned length;};"]
+    if [path.stem for path in paths] != [row["fixture"] for row in expected]:
+        raise ValueError("native and embedded fixture order differs")
+    lines = ["struct fixture {const unsigned char *data; unsigned length; unsigned legacy_plaintext;};"]
     for index, path in enumerate(paths):
         payload = bytes.fromhex(path.read_text())
         lines.append(f'__attribute__((section(".fixtures"))) static const unsigned char input_{index}[] = {{' + ','.join(map(str, payload)) + '};')
-    lines.append('__attribute__((section(".fixtures"))) static const struct fixture fixtures[] = {' + ','.join(
-        '{input_' + str(index) + ',sizeof(input_' + str(index) + ')}' for index in range(len(paths))) + '};')
+    entries = ','.join(
+        f'{{input_{index},sizeof(input_{index}),{int(row["legacy_plaintext"])}}}'
+        for index, row in enumerate(expected)
+    )
+    lines.append('__attribute__((section(".fixtures"))) static const struct fixture fixtures[] = {' + entries + '};')
     (output / "fixtures.h").write_text('\n'.join(lines) + '\n')
     return len(paths)
 
@@ -51,9 +56,7 @@ def memory_metrics(output, source, env, expected, cc=None):
     if not qemu:
         raise SystemExit("qemu-system-arm is required for the Cortex-M4 stack watermark")
     qemu_version = run([qemu, "--version"], env, True).splitlines()[0]
-    count = fixtures(output)
-    if count != len(expected):
-        raise ValueError("native and embedded fixture counts differ")
+    count = fixtures(output, expected)
     # Remove only unreachable serial/TCP helpers so no host POSIX headers are
     # needed. The retained prefix contains every decoder/normalizer unchanged.
     original = (source / "mbus/mbus-protocol-aux.c").read_text()

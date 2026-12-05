@@ -32,3 +32,381 @@ fn short_transport_aliases_preserve_the_header_and_payload() {
         assert_eq!(payload, &[0x01, 0x13, 0x2A]);
     }
 }
+
+#[test]
+fn fixed_response_counter_order_and_signed_status_work_in_both_modes() {
+    use m_bus_application_layer::UserDataBlock;
+
+    for msb_first in [false, true] {
+        for (status, first, second, expected) in [
+            (0, [0x01, 0, 0, 0], [0x35, 0x01, 0, 0], (1, 135)),
+            (1, 16i32.to_le_bytes(), (-258i32).to_le_bytes(), (16, -258)),
+        ] {
+            let mut id = [0x78, 0x56, 0x34, 0x12];
+            let mut first = first;
+            let mut second = second;
+            if msb_first {
+                id.reverse();
+                first.reverse();
+                second.reverse();
+            }
+            let mut telegram = vec![if msb_first { 0x77 } else { 0x73 }];
+            telegram.extend(id);
+            telegram.extend([0x0A, status, 0xE9, 0x7E]);
+            telegram.extend(first);
+            telegram.extend(second);
+            let block = parse_application_layer(&telegram).unwrap();
+            let UserDataBlock::FixedDataStructure {
+                identification_number,
+                device_type_and_unit,
+                counter1,
+                counter2,
+                ..
+            } = block
+            else {
+                panic!("expected a fixed response");
+            };
+            assert_eq!(u32::from(identification_number), 12345678);
+            assert_eq!(device_type_and_unit.to_be_bytes(), [0xE9, 0x7E]);
+            assert_eq!((counter1.value(), counter2.value()), expected);
+        }
+    }
+}
+
+#[test]
+fn variable_binary_integers_preserve_sign_and_magnitude_beyond_eight_bytes() {
+    use m_bus_application_layer::{
+        data_information::{DataFieldCoding, DataType},
+        UserDataBlock,
+    };
+
+    let mode2 = [
+        0x76, 0x12, 0x34, 0x56, 0x78, 0x40, 0x24, 0x01, 0x07, 0x10, 0x00, 0x00, 0x00,
+    ];
+    let UserDataBlock::VariableDataStructureWithLongTplHeader {
+        long_tpl_header, ..
+    } = parse_application_layer(&mode2).unwrap()
+    else {
+        panic!("expected a long transport header");
+    };
+
+    for (lvar, width, exponent) in [(0xE9, 9, 63), (0xE9, 9, 64), (0xF6, 64, 510)] {
+        for negative in [false, true] {
+            let mut bytes = vec![if negative { 0xFF } else { 0 }; width];
+            let (lower, significant) = bytes.split_at_mut(exponent / 8);
+            lower.fill(0);
+            let bit = 1u8 << (exponent % 8);
+            *significant.first_mut().unwrap() = if negative { bit.wrapping_neg() } else { bit };
+            let expected = if negative { -1.0 } else { 1.0 } * 2.0f64.powi(exponent as i32);
+
+            for header in [None, Some(&long_tpl_header)] {
+                let mut input = vec![lvar];
+                if header.is_some() {
+                    input.extend(bytes.iter().rev());
+                } else {
+                    input.extend_from_slice(&bytes);
+                }
+                input.push(0x7E);
+                let data = DataFieldCoding::VariableLength
+                    .parse(&input, header)
+                    .unwrap();
+                assert_eq!(data.value, Some(DataType::LossyNumber(expected)));
+                assert_eq!(data.size, width + 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn type_j_time_consumes_three_bytes_and_preserves_the_following_record() {
+    use m_bus_application_layer::data_information::{DataType, SingleEveryOrInvalid::Single};
+
+    let wire = [0x03, 0x6D, 31, 29, 17, 0x01, 0x13, 42];
+    let mut records = parse_data_records(&wire);
+    let time = records.next().unwrap().unwrap();
+    assert_eq!(
+        time.value(),
+        Some(&DataType::Time(Single(31), Single(29), Single(17)))
+    );
+    assert_eq!(time.raw_bytes(), &wire[..5]);
+    let next = records.next().unwrap().unwrap();
+    assert_eq!(next.value(), Some(&DataType::Number(42.0)));
+    assert!(records.next().is_none());
+}
+
+#[test]
+fn public_record_parser_accepts_ten_difes_and_rejects_eleven() {
+    use m_bus_application_layer::{
+        data_information::{DataInformationError, DataType},
+        data_record::DataRecord,
+        variable_user_data::DataRecordError,
+    };
+
+    let mut ten = vec![0x81];
+    ten.extend([0x80; 9]);
+    ten.extend([0x11, 0x13, 0x2A]);
+    let record = DataRecord::try_from(ten.as_slice()).unwrap();
+    assert_eq!(record.raw_bytes(), ten.as_slice());
+    assert_eq!(record.data_record_header.get_size(), 12);
+    let info = record.data_information().unwrap();
+    assert_eq!(info.storage_number, 1 << 37);
+    assert_eq!(info.tariff, 1 << 18);
+    assert_eq!(record.value(), Some(&DataType::Number(42.0)));
+
+    let mut truncated = vec![0x81];
+    truncated.extend([0x80; 9]);
+    assert_eq!(
+        DataRecord::try_from(truncated.as_slice()),
+        Err(DataRecordError::DataInformationError(
+            DataInformationError::DataTooShort
+        ))
+    );
+
+    let mut eleven = vec![0x81];
+    eleven.extend([0x80; 10]);
+    eleven.extend([0x11, 0x13, 0x2A]);
+    assert_eq!(
+        DataRecord::try_from(eleven.as_slice()),
+        Err(DataRecordError::DataInformationError(
+            DataInformationError::DataTooLong
+        ))
+    );
+}
+
+#[cfg(feature = "oms-gen5")]
+#[test]
+fn nested_oms_sensor_selector_is_consumed_before_value_and_modifiers() {
+    use m_bus_application_layer::value_information::{Unit, UnitName, ValueLabel};
+
+    let data = [0x01, 0xFD, 0xFD, 0xA5, 0x77, 42, 0x01, 0x13, 9];
+    let mut records = parse_data_records(&data);
+    let record = records.next().unwrap().unwrap();
+    let metadata = record.value_information().unwrap();
+    assert_eq!(metadata.decimal_scale_exponent, 1);
+    assert!(metadata.labels().eq([ValueLabel::Turbidity]));
+    assert!(metadata.units().eq([Unit {
+        name: UnitName::FormazinNephelometricUnit,
+        exponent: 1,
+    }]));
+    assert_eq!(record.raw_bytes(), &data[..6]);
+    assert_eq!(records.next().unwrap().unwrap().raw_bytes(), &data[6..]);
+    assert!(records.next().is_none());
+}
+
+#[cfg(feature = "oms-gen5")]
+#[test]
+fn nested_oms_selectors_expose_quantity_and_preserve_record_bytes() {
+    use m_bus_application_layer::value_information::{UnitName, ValueLabel::*};
+
+    for (selector, label, scale, units) in [
+        (0x01, SubDeviceTypeList, 0, &[][..]),
+        (
+            0x10,
+            CarbonDioxideConcentration,
+            0,
+            &[(UnitName::PartsPerMillion, 1)][..],
+        ),
+        (
+            0x11,
+            CarbonDioxideConcentration,
+            1,
+            &[(UnitName::PartsPerMillion, 1)][..],
+        ),
+        (
+            0x12,
+            CarbonMonoxideConcentration,
+            0,
+            &[(UnitName::PartsPerMillion, 1)][..],
+        ),
+        (
+            0x13,
+            CarbonMonoxideConcentration,
+            1,
+            &[(UnitName::PartsPerMillion, 1)][..],
+        ),
+        (
+            0x14,
+            VolatileOrganicCompoundConcentration,
+            0,
+            &[(UnitName::PartsPerBillion, 1)][..],
+        ),
+        (
+            0x15,
+            VolatileOrganicCompoundConcentration,
+            1,
+            &[(UnitName::PartsPerBillion, 1)][..],
+        ),
+        (
+            0x16,
+            VolatileOrganicCompoundConcentration,
+            0,
+            &[(UnitName::Microgram, 1), (UnitName::Meter, -3)][..],
+        ),
+        (
+            0x17,
+            ParticleMassConcentration,
+            0,
+            &[(UnitName::Microgram, 1), (UnitName::Meter, -3)][..],
+        ),
+        (
+            0x18,
+            Pm1MassConcentration,
+            0,
+            &[(UnitName::Microgram, 1), (UnitName::Meter, -3)][..],
+        ),
+        (
+            0x19,
+            Pm2_5MassConcentration,
+            0,
+            &[(UnitName::Microgram, 1), (UnitName::Meter, -3)][..],
+        ),
+        (
+            0x1A,
+            Pm10MassConcentration,
+            0,
+            &[(UnitName::Microgram, 1), (UnitName::Meter, -3)][..],
+        ),
+        (
+            0x1B,
+            ParticleCountConcentration,
+            5,
+            &[(UnitName::Meter, -3)][..],
+        ),
+        (0x1C, Pm1CountConcentration, 5, &[(UnitName::Meter, -3)][..]),
+        (
+            0x1D,
+            Pm2_5CountConcentration,
+            5,
+            &[(UnitName::Meter, -3)][..],
+        ),
+        (
+            0x1E,
+            Pm10CountConcentration,
+            5,
+            &[(UnitName::Meter, -3)][..],
+        ),
+        (0x1F, Illuminance, 0, &[(UnitName::Lux, 1)][..]),
+        (0x20, LuminousIntensity, 0, &[(UnitName::Candela, 1)][..]),
+        (
+            0x21,
+            Irradiance,
+            0,
+            &[(UnitName::Watt, 1), (UnitName::Meter, -2)][..],
+        ),
+        (
+            0x22,
+            WindSpeed,
+            0,
+            &[(UnitName::Meter, 1), (UnitName::Second, -1)][..],
+        ),
+        (
+            0x23,
+            Rainfall,
+            0,
+            &[(UnitName::Liter, 1), (UnitName::Millimeter, -2)][..],
+        ),
+        (0x24, SoundLevel, 0, &[(UnitName::DecibelAWeighted, 1)][..]),
+        (
+            0x25,
+            Turbidity,
+            0,
+            &[(UnitName::FormazinNephelometricUnit, 1)][..],
+        ),
+        (0x26, Reserved, 0, &[][..]),
+        (0x27, Acidity, -1, &[(UnitName::PH, 1)][..]),
+        (0x2C, RemovalCount, 0, &[][..]),
+        (0x2D, TestButtonOperationCount, 0, &[][..]),
+        (0x2E, AlarmCount, 0, &[][..]),
+        (0x2F, AlarmMuteOperationCount, 0, &[][..]),
+        (0x30, ObstacleDetectionCount, 0, &[][..]),
+        (0x31, SmokeEntryBlockageCount, 0, &[][..]),
+        (0x32, SmokeChamberDefectCount, 0, &[][..]),
+        (0x33, FailedSelfTestCount, 0, &[][..]),
+        (0x34, SounderDefectCount, 0, &[][..]),
+        (0x38, BatteryLevel, 0, &[(UnitName::Percent, 1)][..]),
+        (
+            0x39,
+            SmokeChamberPollution,
+            0,
+            &[(UnitName::Percent, 1)][..],
+        ),
+        (0x3A, Distance, 0, &[][..]),
+        (0x3B, Distance, 0, &[][..]),
+        (0x3E, MoistureLevel, 0, &[(UnitName::Percent, 1)][..]),
+        (0x40, PressureStatus, 0, &[][..]),
+        (0x41, SmokeAlarmStatus, 0, &[][..]),
+        (0x42, CarbonMonoxideAlarmStatus, 0, &[][..]),
+        (0x43, HeatAlarmStatus, 0, &[][..]),
+        (0x44, DoorWindowLockStatus, 0, &[][..]),
+    ] {
+        let data = [0x01, 0xFD, 0xFD, selector, 42];
+        let record = parse_data_records(&data).next().unwrap().unwrap();
+        let metadata = record.value_information().unwrap();
+        assert!(metadata.labels().eq([label]), "{selector:02X}");
+        assert!(
+            metadata
+                .units()
+                .map(|unit| (unit.name, unit.exponent))
+                .eq(units.iter().copied()),
+            "{selector:02X}"
+        );
+        assert_eq!(metadata.decimal_scale_exponent, scale, "{selector:02X}");
+        assert_eq!(metadata.decimal_offset_exponent, 0, "{selector:02X}");
+        assert_eq!(record.raw_bytes(), &data);
+    }
+}
+
+#[cfg(not(feature = "oms-gen5"))]
+#[test]
+fn legacy_profile_preserves_raw_oms_selector_without_inventing_modifiers() {
+    use m_bus_application_layer::value_information::ValueLabel;
+
+    let data = [0x01, 0xFD, 0xFD, 0xA5, 0x77, 42];
+    let record = parse_data_records(&data).next().unwrap().unwrap();
+    let metadata = record.value_information().unwrap();
+    assert!(metadata.labels().eq([ValueLabel::Reserved]));
+    assert!(metadata.units().next().is_none());
+    assert_eq!(metadata.decimal_scale_exponent, 1);
+    assert_eq!(record.raw_bytes(), &data);
+}
+
+#[test]
+fn remaining_battery_lifetime_preserves_day_month_and_year_units() {
+    use m_bus_application_layer::value_information::{Unit, UnitName, ValueLabel};
+
+    for (data, name) in [
+        (&[0x01, 0xFD, 0x74, 42][..], UnitName::Day),
+        (&[0x01, 0xFD, 0xFD, 0x02, 42][..], UnitName::Month),
+        (&[0x01, 0xFD, 0xFD, 0x03, 42][..], UnitName::Year),
+    ] {
+        let record = parse_data_records(data).next().unwrap().unwrap();
+        let metadata = record.value_information().unwrap();
+        assert!(metadata.labels().eq([ValueLabel::RemainingBatteryLifeTime]));
+        assert!(metadata.units().eq([Unit { name, exponent: 1 }]));
+        assert_eq!(metadata.decimal_scale_exponent, 0);
+        assert_eq!(record.raw_bytes(), data);
+    }
+}
+
+#[test]
+fn adjacent_main_vif_codes_keep_their_own_labels() {
+    use m_bus_application_layer::value_information::ValueLabel;
+
+    for (data, label) in [
+        (
+            &[0x01, 0xFD, 0x73, 42][..],
+            ValueLabel::ListeningWindowManagementData,
+        ),
+        (
+            &[0x01, 0xFD, 0x76, 42][..],
+            ValueLabel::DataContainerForManufacturerSpecificProtocol,
+        ),
+        (
+            &[0x01, 0xFD, 0xFD, 0x00, 42][..],
+            ValueLabel::CurrentlySelectedApplication,
+        ),
+    ] {
+        let record = parse_data_records(data).next().unwrap().unwrap();
+        assert!(record.value_information().unwrap().labels().eq([label]));
+    }
+}

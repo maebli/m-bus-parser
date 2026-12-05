@@ -263,3 +263,200 @@ fn real32bit() {
         }
     }
 }
+
+fn legacy_variable_response(msb_first: bool) -> Vec<u8> {
+    let mut response = if msb_first {
+        vec![0x76, 0x12, 0x34, 0x56, 0x78, 0x40, 0x24]
+    } else {
+        vec![0x72, 0x78, 0x56, 0x34, 0x12, 0x24, 0x40]
+    };
+    response.extend_from_slice(&[1, 7, 0x10, 0, 0, 0]);
+    for (dif, bytes) in [
+        (0x02, &[0x2E, 0xFB][..]),
+        (0x03, &[0x15, 0x31, 0x00][..]),
+        (0x04, &[0x04, 0x03, 0x02, 0x01][..]),
+        (0x06, &[0x01, 0x00, 0x00, 0x00, 0x00, 0xFF][..]),
+        (0x07, &[0x03, 0x02, 0x01, 0x00, 0x00, 0x00, 0x10, 0x00][..]),
+        (0x05, &[0x00, 0x00, 0xC0, 0x3F][..]),
+        (0x0A, &[0x34, 0x12][..]),
+        (0x0A, &[0x23, 0xF1][..]),
+        (0x0D, &[0x2E, 0xFB][..]),
+    ] {
+        response.extend_from_slice(&[dif, 0x13]);
+        if dif == 0x0D {
+            response.push(0xE2);
+        }
+        if msb_first {
+            response.extend(bytes.iter().rev());
+        } else {
+            response.extend_from_slice(bytes);
+        }
+    }
+    response
+}
+
+#[cfg(feature = "std")]
+#[test]
+fn legacy_variable_text_uses_the_response_character_order() {
+    use m_bus_parser::user_data::data_information::TextUnit;
+    use m_bus_parser::{decode_bytes, render_hex, DecodeOptions, OutputFormat, RenderOptions};
+
+    for (header, wire_text) in [
+        ([0x72, 0x78, 0x56, 0x34, 0x12, 0x24, 0x40], b"ZbA"),
+        ([0x76, 0x12, 0x34, 0x56, 0x78, 0x40, 0x24], b"AbZ"),
+    ] {
+        let mut application = header.to_vec();
+        application.extend([1, 7, 0x10, 0, 0, 0, 0x0D, 0x13, 3]);
+        application.extend(wire_text);
+        let length = u8::try_from(application.len() + 2).unwrap();
+        let mut frame = vec![0x68, length, length, 0x68, 0x08, 0x01];
+        frame.extend(application);
+        let checksum = frame.iter().skip(4).copied().fold(0, u8::wrapping_add);
+        frame.extend([checksum, 0x16]);
+
+        let parsed = MbusData::<WiredFrame>::try_from(frame.as_slice()).unwrap();
+        let record = parsed.data_records.unwrap().next().unwrap().unwrap();
+        assert!(record.raw_bytes().ends_with(wire_text));
+        let Some(DataType::Text(text)) = record.value() else {
+            panic!("expected a text field");
+        };
+        assert_eq!(text, "AbZ");
+        assert_eq!(text, &TextUnit::new(b"ZbA"));
+        assert_ne!(text, "AzB");
+        assert_ne!(text, &TextUnit::new(b"AzB"));
+        assert_eq!(text.to_string(), "AbZ");
+        assert_eq!(serde_json::to_value(text).unwrap(), "AbZ");
+
+        let structured = decode_bytes(&frame, &DecodeOptions::default()).unwrap();
+        assert_eq!(
+            structured
+                .records
+                .first()
+                .and_then(|record| record.value.value.as_ref()),
+            Some(&serde_json::Value::from("AbZ"))
+        );
+        let xml = render_hex(
+            &hex::encode(frame),
+            OutputFormat::Xml,
+            &RenderOptions::default(),
+        )
+        .unwrap();
+        assert!(xml.contains("<Value>AbZ</Value>"), "{xml}");
+    }
+}
+
+#[test]
+fn legacy_variable_manufacturer_uses_the_response_byte_order() {
+    for msb_first in [false, true] {
+        let application = legacy_variable_response(msb_first);
+        let decoded = parse_application_layer(&application).unwrap();
+        let UserDataBlock::VariableDataStructureWithLongTplHeader {
+            long_tpl_header, ..
+        } = decoded
+        else {
+            panic!("expected a variable response");
+        };
+        assert_eq!(
+            long_tpl_header.manufacturer,
+            m_bus_core::ManufacturerCode::from_id(0x4024)
+        );
+    }
+}
+
+#[test]
+fn legacy_variable_field_order_is_preserved_by_both_frame_parsers() {
+    for msb_first in [false, true] {
+        let application = legacy_variable_response(msb_first);
+        let length = u8::try_from(application.len() + 2).unwrap();
+        let mut wired_bytes = vec![0x68, length, length, 0x68, 0x08, 0x01];
+        wired_bytes.extend_from_slice(&application);
+        let checksum = wired_bytes
+            .get(4..)
+            .unwrap()
+            .iter()
+            .fold(0u8, |sum, byte| sum.wrapping_add(*byte));
+        wired_bytes.extend_from_slice(&[checksum, 0x16]);
+
+        let length = u8::try_from(application.len() + 9).unwrap();
+        let mut wireless_bytes = vec![length, 0x44, 0x24, 0x40, 0x78, 0x56, 0x34, 0x12, 1, 7];
+        wireless_bytes.extend_from_slice(&application);
+
+        let wired = MbusData::<WiredFrame>::try_from(wired_bytes.as_slice()).unwrap();
+        let wireless =
+            MbusData::<m_bus_parser::WirelessFrame>::try_from(wireless_bytes.as_slice()).unwrap();
+
+        for (block, records, payload) in [
+            (
+                wired.user_data,
+                wired.data_records,
+                wired_bytes.get(6..6 + application.len()).unwrap(),
+            ),
+            (
+                wireless.user_data,
+                wireless.data_records,
+                wireless_bytes.get(10..).unwrap(),
+            ),
+        ] {
+            let Some(UserDataBlock::VariableDataStructureWithLongTplHeader {
+                long_tpl_header, ..
+            }) = block
+            else {
+                panic!("expected a variable response");
+            };
+            assert_eq!(u32::from(long_tpl_header.identification_number), 12345678);
+            let expected = [
+                -1234.0,
+                12565.0,
+                16_909_060.0,
+                -1099511627775.0,
+                4503599627436547.0,
+                1.5,
+                1234.0,
+                -123.0,
+                -1234.0,
+            ];
+            let mut records = records.unwrap();
+            for number in expected {
+                let start = records.consumed_bytes();
+                let record = records.next().unwrap().unwrap();
+                assert_eq!(record.value(), Some(&DataType::Number(number)));
+                assert_eq!(
+                    record.raw_bytes().as_ptr(),
+                    payload.get(13 + start..).unwrap().as_ptr()
+                );
+            }
+            assert_eq!(records.consumed_bytes(), application.len() - 13);
+            assert!(records.next().is_none());
+        }
+    }
+}
+
+#[test]
+#[cfg(feature = "std")]
+fn byte_annotations_preserve_signed_bcd_across_legacy_modes() {
+    use m_bus_parser::annotate::{annotate_frame, SegmentKind};
+
+    let frames = [
+        ("681313680801727856341224400107100000000A1323F13C16", false),
+        ("681313680801761234567840240107100000000A13F1234016", true),
+        ("0E442440785634120107780A1323F1", false),
+    ];
+    for (hex, msb_first) in frames {
+        let bytes = hex::decode(hex).unwrap();
+        let segments = annotate_frame(&bytes).unwrap();
+        let payload = segments
+            .iter()
+            .find(|segment| segment.kind == SegmentKind::DataPayload)
+            .unwrap();
+        assert_eq!(payload.detail, "-123");
+        let wire = bytes.get(payload.start..payload.end).unwrap();
+        assert_eq!(
+            wire,
+            if msb_first {
+                &[0xF1, 0x23]
+            } else {
+                &[0x23, 0xF1]
+            }
+        );
+    }
+}

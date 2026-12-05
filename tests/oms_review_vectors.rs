@@ -43,6 +43,108 @@ fn readings(data: &str) -> DecodedOutput {
 }
 
 #[test]
+fn legacy_variable_compact_profiles_use_the_base_reading_wire_order() {
+    for (dif, lvar, base, samples) in [
+        (
+            0xC2,
+            None,
+            &[0x01, 0x80][..],
+            ["-32768", "-32770", "-32773"],
+        ),
+        (0xCA, None, &[0x23, 0xF1][..], ["-124", "-126", "-129"]),
+        (0xC5, None, &[0, 0, 0xC0, 0x3F][..], ["0.5", "-1.5", "-4.5"]),
+        (
+            0xCD,
+            Some(0xE2),
+            &[0xD2, 0x04][..],
+            ["1233", "1231", "1228"],
+        ),
+    ] {
+        for msb_first in [false, true] {
+            let mut payload = if msb_first {
+                vec![0x76, 0x12, 0x34, 0x56, 0x78, 0x40, 0x24]
+            } else {
+                vec![0x72, 0x78, 0x56, 0x34, 0x12, 0x24, 0x40]
+            };
+            payload.extend([1, 7, 0x10, 0, 0, 0, dif, 1, 3]);
+            payload.extend(lvar);
+            if msb_first {
+                payload.extend(base.iter().rev());
+            } else {
+                payload.extend(base);
+            }
+            payload.extend(hex::decode("CD018313054101010203").unwrap());
+            let decoded = decode_bytes(
+                &wireless_frame("449344785634120A07", &payload),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+            assert_eq!(
+                decoded.decode_state, "complete",
+                "{:?}",
+                decoded.diagnostics
+            );
+            assert_eq!(
+                decoded.records[1].value.value.as_ref().unwrap()["values"],
+                json!(samples)
+            );
+        }
+    }
+}
+
+#[test]
+fn differential_profiles_distinguish_binary_sentinels_from_valid_bases() {
+    let profile = "CD018313054101010203";
+    let invalid = readings(&format!("CD0103E20080{profile}"));
+    assert_eq!(invalid.decode_state, "partial");
+    assert_eq!(
+        invalid.diagnostics[0].message,
+        "invalid compact profile base reading"
+    );
+
+    for (base, expected) in [
+        ("CD0103E20001", ["255", "253", "250"]),
+        ("CD0103E20180", ["-32768", "-32770", "-32773"]),
+        ("CD0103C20080", ["7999", "7997", "7994"]),
+    ] {
+        let decoded = readings(&format!("{base}{profile}"));
+        assert_eq!(
+            decoded.decode_state, "complete",
+            "{:?}",
+            decoded.diagnostics
+        );
+        assert_eq!(
+            decoded.records[1].value.value.as_ref().unwrap()["values"],
+            json!(expected)
+        );
+    }
+}
+
+#[test]
+fn bcd_profile_elements_decode_decimal_digits() {
+    let decoded = readings("C20103D007CD018313054901111213");
+    assert_eq!(
+        decoded.decode_state, "complete",
+        "{:?}",
+        decoded.diagnostics
+    );
+    assert_eq!(
+        decoded.records[1].value.value.as_ref().unwrap()["values"],
+        json!(["1989", "1977", "1964"])
+    );
+}
+
+#[test]
+fn inverse_profiles_do_not_treat_a_current_reading_as_a_historical_base() {
+    let decoded = readings("8C0013000100008D00931304FAFE23F1");
+    assert_eq!(decoded.records.len(), 2);
+    assert_eq!(
+        decoded.records[1].value.value,
+        Some(json!({ "interval": "1 month", "differences": ["-0.123"] }))
+    );
+}
+
+#[test]
 fn differential_profiles_require_a_valid_matching_base() {
     let profile = "CD018313054101010203";
     let invalid = readings(&format!("C201030100C201030080{profile}010301"));
@@ -328,4 +430,50 @@ fn one_wireless_telegram_is_a_complete_capture_but_one_afl_fragment_is_not() {
     let first_fragment = hex::decode(TR06_READING[0]).unwrap();
     let error = m_bus_parser::decode_fragment_frames(&[&first_fragment], &options).unwrap_err();
     assert_eq!(error.code(), "fragment.invalid");
+}
+
+#[test]
+fn oms_nested_sensor_readings_use_declared_units_and_decimal_scales() {
+    for (record, label, unit, value) in [
+        ("01FDFD102A", "Carbon dioxide concentration", "[ppm]", "42"),
+        (
+            "01FDFD152A",
+            "Volatile organic compound concentration",
+            "[ppb]",
+            "420",
+        ),
+        ("01FDFD182A", "PM1 mass concentration", "ug.m-3", "42"),
+        ("01FDFD192A", "PM2.5 mass concentration", "ug.m-3", "42"),
+        ("01FDFD1A2A", "PM10 mass concentration", "ug.m-3", "42"),
+        ("01FDFD1C2A", "PM1 count concentration", "m-3", "4200000"),
+        ("01FDFD1D2A", "PM2.5 count concentration", "m-3", "4200000"),
+        ("01FDFD1E2A", "PM10 count concentration", "m-3", "4200000"),
+        ("01FDFD1F2A", "Illuminance", "lx", "42"),
+        ("01FDFD9F362A", "Illuminance", "lx.s", "42"),
+        ("01FDFD202A", "Luminous intensity", "cd", "42"),
+        ("01FDFDA0362A", "Luminous intensity", "cd.s", "42"),
+        ("01FDFD232A", "Rainfall", "L.mm-2", "42"),
+        ("01FDFD242A", "Sound level", "dB(A)", "42"),
+        ("01FDFD252A", "Turbidity", "FNU", "42"),
+        ("01FDFDA5772A", "Turbidity", "FNU", "420"),
+        ("01FDFD272A", "Acidity", "[pH]", "4.2"),
+        ("01FDFD3E2A", "Moisture level", "%", "42"),
+        ("01FDFDBE772A", "Moisture level", "%", "420"),
+    ] {
+        let decoded = readings(&format!("{record}011309"));
+        assert_eq!(decoded.decode_state, "complete", "{record}");
+        assert_eq!(decoded.records.len(), 2, "{record}");
+        assert_eq!(decoded.records[0].quantities, [label], "{record}");
+        assert_eq!(decoded.records[0].unit.as_deref(), Some(unit), "{record}");
+        assert_eq!(
+            decoded.records[0].value.value,
+            Some(json!(value)),
+            "{record}"
+        );
+        assert_eq!(
+            decoded.records[1].value.value,
+            Some(json!("0.009")),
+            "{record}"
+        );
+    }
 }

@@ -85,6 +85,9 @@ impl<'a> TryFrom<&'a [u8]> for WiredFrame<'a> {
 
         match first_byte {
             0x68 => {
+                if *data.get(3).ok_or(FrameError::LengthShort)? != 0x68 {
+                    return Err(FrameError::InvalidStartByte);
+                }
                 validate_checksum(data.get(4..).ok_or(FrameError::LengthShort)?)?;
 
                 let length = *data.get(1).ok_or(FrameError::LengthShort)? as usize;
@@ -202,6 +205,19 @@ mod tests {
                 ]
             })
         );
+    }
+
+    #[test]
+    fn long_and_control_frames_require_the_repeated_start_byte() {
+        for control in [0x08u8, 0x53] {
+            let mut frame = [0x68, 3, 3, 0x68, control, 1, 0x50, control + 0x51, 0x16];
+            assert!(WiredFrame::try_from(frame.as_slice()).is_ok());
+            frame[3] = 0;
+            assert_eq!(
+                WiredFrame::try_from(frame.as_slice()),
+                Err(FrameError::InvalidStartByte)
+            );
+        }
     }
 
     #[test]

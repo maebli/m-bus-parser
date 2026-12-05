@@ -31,11 +31,7 @@ pub(super) fn application_meter(frames: &[String], downlink: bool) -> Option<[u8
         }
         match link {
             Link::Wireless(_, receiver) if downlink => receiver,
-            Link::Wireless(_, _) => wireless::strip_format_a_crcs(&bytes, &mut scratch)
-                .unwrap_or(&bytes)
-                .get(2..10)?
-                .try_into()
-                .ok(),
+            Link::Wireless(_, _) => bytes.get(2..10)?.try_into().ok(),
             Link::Lpwan(_, _) => {
                 let header = m_bus_oms_rules::lpwan::LpwanHeader::parse(&bytes)
                     .ok()?
@@ -123,8 +119,7 @@ fn link_payload<'a>(
             data,
         )
     } else {
-        let bytes = wireless::strip_format_a_crcs(frame, scratch).unwrap_or(frame);
-        let frame = wireless::WirelessFrame::try_from(bytes)
+        let (_, frame) = normalized_wireless_frame(frame, scratch)
             .map_err(|_| invalid("invalid fragment link frame"))?;
         let (receiver, data) = match frame.data {
             [0x8e, _, _, tail @ ..] => {
@@ -300,8 +295,8 @@ fn afl_frame(frame: &[u8]) -> bool {
 
 fn complete_wireless_frame(packet: &[u8]) -> bool {
     let mut scratch = [0; 290];
-    let frame = wireless::strip_format_a_crcs(packet, &mut scratch).unwrap_or(packet);
-    wireless::WirelessFrame::try_from(frame).is_ok() || m_bus_oms_rules::lpwan::has_mac_crc(packet)
+    normalized_wireless_frame(packet, &mut scratch).is_ok()
+        || m_bus_oms_rules::lpwan::has_mac_crc(packet)
 }
 
 pub(super) fn text_packets(input: &str) -> Result<Option<Vec<Vec<u8>>>, OutputError> {
@@ -402,6 +397,9 @@ pub(super) fn detect_bytes(
                 }
             }
         }
+    }
+    if matches!(data, [0xE5, _, ..]) && complete_wireless_frame(data) {
+        return Ok(None);
     }
     if let Some(size) = wired_frame_size(data) {
         if data.len() > size
@@ -643,4 +641,33 @@ fn decode_afl_fragments(
     );
     decoded.raw.fragment_frames_hex = frames.iter().map(|frame| hex_string(frame)).collect();
     Ok(decoded)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wireless_downlink_fragment_identifies_the_ell_receiver() {
+        let sender = [0x93, 0x44, 0x78, 0x56, 0x34, 0x12, 0x0A, 0x07];
+        let receiver = [0xA7, 0x3D, 0x78, 0x56, 0x34, 0x12, 0x01, 0x07];
+        let mut packet = vec![25, 0x53];
+        packet.extend(sender);
+        packet.extend([0x8E, 0x00, 0x00]);
+        packet.extend(receiver);
+        packet.extend([0x90, 0x02, 0x01, 0x40, 0x78]);
+
+        let fragments = [hex_string(&packet)];
+        assert_eq!(application_meter(&fragments, true), Some(receiver));
+        assert_eq!(application_meter(&fragments, false), None);
+    }
+
+    #[test]
+    fn multiline_wireless_capture_requires_each_line_to_be_a_complete_packet(
+    ) -> Result<(), OutputError> {
+        let packet = "0A449344785634120A0778";
+        assert!(text_packets(&format!("{packet}\n{packet}"))?.is_some());
+        assert_eq!(text_packets(&format!("{packet}\nAA"))?, None);
+        Ok(())
+    }
 }

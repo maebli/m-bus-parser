@@ -242,6 +242,43 @@ pub enum DeviceType {
     Wildcard,
 }
 
+#[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OmsDeviceType {
+    CarbonMonoxideAlarm,
+    HeatAlarm,
+    SensorDevice,
+    ReservedSystem(u8),
+    Base(DeviceType),
+}
+
+impl DeviceType {
+    #[must_use]
+    pub fn oms_type(self) -> OmsDeviceType {
+        match u8::from(self) {
+            0x1D => OmsDeviceType::CarbonMonoxideAlarm,
+            0x1E => OmsDeviceType::HeatAlarm,
+            0x1F => OmsDeviceType::SensorDevice,
+            code @ (0x30 | 0x34..=0x35 | 0x39..=0x3F) => OmsDeviceType::ReservedSystem(code),
+            _ => OmsDeviceType::Base(self),
+        }
+    }
+}
+
+impl From<OmsDeviceType> for u8 {
+    fn from(value: OmsDeviceType) -> Self {
+        match value {
+            OmsDeviceType::CarbonMonoxideAlarm => 0x1D,
+            OmsDeviceType::HeatAlarm => 0x1E,
+            OmsDeviceType::SensorDevice => 0x1F,
+            OmsDeviceType::ReservedSystem(code) => code,
+            OmsDeviceType::Base(device) => device.into(),
+        }
+    }
+}
+
 #[cfg(feature = "std")]
 impl Display for DeviceType {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {

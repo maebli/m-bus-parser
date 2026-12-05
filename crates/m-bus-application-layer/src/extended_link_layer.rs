@@ -36,6 +36,14 @@ pub enum EllFormat {
 }
 
 impl ExtendedLinkLayer {
+    #[must_use]
+    pub fn is_encrypted(&self) -> bool {
+        match &self.encryption {
+            Some(fields) => u32::from_le_bytes(fields.session_number) >> 29 != 0,
+            None => false,
+        }
+    }
+
     /// Parse Extended Link Layer from data, returns (ELL, bytes_consumed)
     pub fn parse(data: &[u8], format: EllFormat) -> Result<(Self, usize), ApplicationLayerError> {
         match format {
