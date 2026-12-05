@@ -67,7 +67,10 @@ use m_bus_core::ApplicationLayerError;
 // Re-export link layer types for convenience
 pub use m_bus_core::{DeviceType, FrameError, Function, OmsDeviceType};
 pub use wired_mbus_link_layer::{Address, WiredFrame};
-pub use wireless_mbus_link_layer::{FormatABytes, FormatAFrame, ManufacturerId, WirelessFrame};
+pub use wireless_mbus_link_layer::{
+    DetailedFrameError as DetailedWirelessFrameError, FormatABytes, FormatAFrame, ManufacturerId,
+    WirelessFrame,
+};
 
 #[cfg(feature = "std")]
 pub use mbus_data::serialize_mbus_data;

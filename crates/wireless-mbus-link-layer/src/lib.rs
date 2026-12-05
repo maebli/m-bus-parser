@@ -287,7 +287,62 @@ pub enum FrameError {
     },
 }
 
+#[derive(Debug, Copy, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum DetailedFrameError {
+    Frame(FrameError),
+    InvalidIdentificationNumber { bytes: [u8; 4] },
+}
+
+impl DetailedFrameError {
+    fn with_identification(error: FrameError, manufacturer_data: &[u8]) -> Self {
+        if error == FrameError::TooShort
+            && let Some(bytes) = manufacturer_data
+                .get(2..)
+                .and_then(|data| data.first_chunk())
+            && IdentificationNumber::from_bcd_hex_digits(*bytes).is_err()
+        {
+            return Self::InvalidIdentificationNumber { bytes: *bytes };
+        }
+        Self::Frame(error)
+    }
+}
+
+impl From<FrameError> for DetailedFrameError {
+    fn from(error: FrameError) -> Self {
+        Self::Frame(error)
+    }
+}
+
+impl From<DetailedFrameError> for FrameError {
+    fn from(error: DetailedFrameError) -> Self {
+        match error {
+            DetailedFrameError::Frame(error) => error,
+            DetailedFrameError::InvalidIdentificationNumber { .. } => Self::TooShort,
+        }
+    }
+}
+
+impl ManufacturerId {
+    pub fn parse_detailed(data: &[u8]) -> Result<Self, DetailedFrameError> {
+        Self::try_from(data).map_err(|error| DetailedFrameError::with_identification(error, data))
+    }
+}
+
 impl<'a> WirelessFrame<'a> {
+    pub fn parse_detailed(data: &'a [u8]) -> Result<Self, DetailedFrameError> {
+        Self::try_from(data).map_err(|error| {
+            DetailedFrameError::with_identification(error, data.get(2..).unwrap_or_default())
+        })
+    }
+
+    pub fn from_crc_free_detailed(data: &'a [u8]) -> Result<Self, DetailedFrameError> {
+        Self::from_crc_free(data).map_err(|error| {
+            DetailedFrameError::with_identification(error, data.get(2..).unwrap_or_default())
+        })
+    }
+
     pub fn from_crc_free(data: &'a [u8]) -> Result<Self, FrameError> {
         Self::parse(data, false)
     }
