@@ -105,13 +105,7 @@ fn render_wireless(
             short_tpl_header,
             ..
         }) => {
-            let synthetic = extended_link_layer
-                .as_ref()
-                .is_some_and(|ell| ell.encryption.is_some())
-                && matches!(
-                    short_tpl_header.configuration_field.security_mode(),
-                    m_bus_core::SecurityMode::NoEncryption
-                );
+            let synthetic = short_tpl_header.control_information == 0x8d;
             let access = if synthetic {
                 extended_link_layer.as_ref().map(|ell| ell.access_number)
             } else {

@@ -288,11 +288,25 @@ fn ell_ii_record_availability_uses_the_session_encryption_bits() {
         ]
         .concat();
         let bytes = wireless_frame(&application);
+        let strict = MbusData::<WirelessFrame>::parse_strict_afl(&bytes);
+        let strict = if encrypted {
+            Some(strict.unwrap())
+        } else {
+            assert!(matches!(
+                strict,
+                Err(m_bus_parser::MbusError::ApplicationLayerError(
+                    ApplicationLayerError::InvalidControlInformation { byte: 0x01 }
+                ))
+            ));
+            None
+        };
         for parsed in [
             MbusData::<WirelessFrame>::try_from(bytes.as_slice()).unwrap(),
             MbusData::<WirelessFrame>::from_crc_free(&bytes).unwrap(),
-            MbusData::<WirelessFrame>::parse_strict_afl(&bytes).unwrap(),
-        ] {
+        ]
+        .into_iter()
+        .chain(strict)
+        {
             let block = parsed.user_data.unwrap();
             assert_eq!(block.is_encrypted(), Some(encrypted));
             assert_eq!(block.data_records().is_some(), !encrypted);
@@ -345,4 +359,141 @@ fn ell_ii_record_availability_uses_the_session_encryption_bits() {
             );
         }
     }
+}
+
+fn clear_ell_ii(payload: &[u8]) -> Vec<u8> {
+    let crc = wireless_mbus_link_layer::crc16_en13757(payload).to_le_bytes();
+    [
+        [0x8d, 0x20, 0x27, 0xe1, 0x02, 0xf3, 0x04].as_slice(),
+        &crc,
+        payload,
+    ]
+    .concat()
+}
+
+#[test]
+fn plaintext_ell_ii_decodes_a_real_inner_ci_before_records() {
+    use m_bus_parser::{
+        mbus_data::MbusData, user_data::data_information::DataType, user_data::UserDataBlock,
+        WirelessFrame,
+    };
+
+    let application = clear_ell_ii(&[0x78, 0x01, 0x13, 0x2a]);
+    let bytes = wireless_frame(&application);
+    for parsed in [
+        MbusData::<WirelessFrame>::try_from(bytes.as_slice()).unwrap(),
+        MbusData::<WirelessFrame>::from_crc_free(&bytes).unwrap(),
+        MbusData::<WirelessFrame>::parse_strict_afl(&bytes).unwrap(),
+    ] {
+        let UserDataBlock::VariableDataStructureWithoutTplHeader {
+            extended_link_layer: Some(ell),
+            variable_data_block,
+        } = parsed.user_data.unwrap()
+        else {
+            unreachable!()
+        };
+        assert_eq!(ell.access_number, 0x27);
+        assert!(!ell.is_encrypted());
+        assert_eq!(variable_data_block, [0x01, 0x13, 0x2a]);
+        let mut records = parsed.data_records.unwrap();
+        assert_eq!(
+            records.next().unwrap().unwrap().value(),
+            Some(&DataType::Number(42.0))
+        );
+        assert!(records.next().is_none());
+    }
+
+    #[cfg(feature = "std")]
+    {
+        use m_bus_parser::{
+            annotate::{annotate_frame, SegmentKind},
+            decode_bytes, DecodeOptions,
+        };
+        let segments = annotate_frame(&bytes).unwrap();
+        assert!(segments
+            .iter()
+            .any(|item| item.kind == SegmentKind::CiField && item.start == 19));
+        assert!(segments
+            .iter()
+            .any(|item| item.kind == SegmentKind::Dif && item.start == 20));
+        let output = decode_bytes(&bytes, &DecodeOptions::default()).unwrap();
+        assert_eq!(output.records.len(), 1);
+        assert!(
+            m_bus_parser::serialize_mbus_data(&hex::encode(&bytes), "xml", None)
+                .contains("<DataRecord")
+        );
+    }
+
+    let short = clear_ell_ii(&[0x7a, 0x91, 0, 0x10, 0x05, 0x01, 0x13, 0x2a]);
+    let bytes = wireless_frame(&short);
+    let parsed = MbusData::<WirelessFrame>::parse_strict_afl(&bytes).unwrap();
+    let block = parsed.user_data.unwrap();
+    assert_eq!(block.is_encrypted(), Some(true));
+    assert!(parsed.data_records.is_none());
+    let UserDataBlock::VariableDataStructureWithShortTplHeader {
+        extended_link_layer: Some(ell),
+        short_tpl_header,
+        variable_data_block,
+        ..
+    } = block
+    else {
+        unreachable!()
+    };
+    assert!(!ell.is_encrypted());
+    assert_eq!(ell.access_number, 0x27);
+    assert_eq!(short_tpl_header.access_number, 0x91);
+    assert_eq!(variable_data_block, [0x01, 0x13, 0x2a]);
+}
+
+#[test]
+fn plaintext_ell_ii_keeps_inner_errors_and_limits_wrappers() {
+    for (payload, expected) in [
+        (&[0x72][..], ApplicationLayerError::InsufficientData),
+        (&[0x7a][..], ApplicationLayerError::InsufficientData),
+        (
+            &[0x8c, 0x20, 0x27, 0x78][..],
+            ApplicationLayerError::InvalidControlInformation { byte: 0x8c },
+        ),
+        (
+            &[0x90][..],
+            ApplicationLayerError::InvalidPayload {
+                field: "AFL header",
+            },
+        ),
+    ] {
+        let application = clear_ell_ii(payload);
+        assert_eq!(parse_application_layer(&application), Err(expected));
+        assert_eq!(
+            parse_application_layer_strict_afl(&application),
+            Err(expected)
+        );
+    }
+    let empty = clear_ell_ii(&[]);
+    assert!(parse_application_layer(&empty).is_ok());
+    assert_eq!(
+        parse_application_layer_strict_afl(&empty),
+        Err(ApplicationLayerError::MissingControlInformation)
+    );
+
+    let without_length = hex::decode(WITHOUT_LENGTH).unwrap();
+    let application = clear_ell_ii(&without_length);
+    assert!(parse_application_layer_strict_afl(&application).is_ok());
+    let with_length = clear_ell_ii(&hex::decode(WITH_LENGTH).unwrap());
+    assert!(parse_application_layer(&with_length).is_ok());
+    assert_eq!(
+        parse_application_layer_strict_afl(&with_length),
+        Err(LENGTH_ERROR)
+    );
+
+    let header_end = usize::from(*without_length.get(1).unwrap()) + 2;
+    let nested = [without_length.get(..header_end).unwrap(), &[0x8d]].concat();
+    let application = clear_ell_ii(&nested);
+    let expected = ApplicationLayerError::InvalidPayload {
+        field: "AFL transport header",
+    };
+    assert_eq!(parse_application_layer(&application), Err(expected));
+    assert_eq!(
+        parse_application_layer_strict_afl(&application),
+        Err(expected)
+    );
 }

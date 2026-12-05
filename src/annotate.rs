@@ -759,25 +759,43 @@ pub(crate) fn annotate_application_layer(
                 layer: Layer::AppHeader,
             });
 
-            // No inner CI/TPL header; remaining bytes are variable data block
             let remaining = &app_data[total_header..];
             let remaining_base = base + total_header;
-            if !remaining.is_empty() {
-                if block
-                    .as_ref()
-                    .is_ok_and(|block| block.is_encrypted() == Some(true))
-                {
-                    segments.push(ByteSegment {
-                        start: remaining_base,
-                        end: remaining_base + remaining.len(),
-                        kind: SegmentKind::EncryptedPayload,
-                        detail: Cow::Borrowed("Encrypted variable data"),
-                        group: None,
-                        layer: Layer::RecordField,
-                    });
-                } else {
-                    annotate_data_records(segments, remaining_base, remaining);
+            if remaining.is_empty() {
+                return;
+            }
+            match &block {
+                Ok(UserDataBlock::VariableDataStructureWithShortTplHeader {
+                    short_tpl_header,
+                    ..
+                }) if short_tpl_header.control_information == 0x8d => {
+                    if block
+                        .as_ref()
+                        .is_ok_and(|block| block.is_encrypted() == Some(true))
+                    {
+                        segments.push(ByteSegment {
+                            start: remaining_base,
+                            end: remaining_base + remaining.len(),
+                            kind: SegmentKind::EncryptedPayload,
+                            detail: Cow::Borrowed("Encrypted variable data"),
+                            group: None,
+                            layer: Layer::RecordField,
+                        });
+                    } else {
+                        annotate_data_records(segments, remaining_base, remaining);
+                    }
                 }
+                Ok(_) => {
+                    annotate_application_layer(segments, frame_data, remaining_base, remaining)
+                }
+                Err(_) => segments.push(ByteSegment {
+                    start: remaining_base,
+                    end: remaining_base + remaining.len(),
+                    kind: SegmentKind::Unknown,
+                    detail: Cow::Borrowed("Invalid ELL II application payload"),
+                    group: None,
+                    layer: Layer::AppHeader,
+                }),
             }
         }
 

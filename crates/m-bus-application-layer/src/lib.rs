@@ -1144,6 +1144,50 @@ impl<'a> TryFrom<&'a [u8]> for UserDataBlock<'a> {
 }
 
 impl<'a> UserDataBlock<'a> {
+    fn has_ell_ii_inner_ci(data: &[u8], strict_afl: bool) -> Result<bool, ApplicationLayerError> {
+        let Some(&ci) = data.first() else {
+            return if strict_afl {
+                Err(ApplicationLayerError::MissingControlInformation)
+            } else {
+                Ok(false)
+            };
+        };
+        if matches!(ci, 0x86 | 0x8c..=0x8f) {
+            return Err(ApplicationLayerError::InvalidControlInformation { byte: ci });
+        }
+        if ci == 0x90 {
+            return Ok(true);
+        }
+
+        match ControlInformation::from(ci) {
+            Ok(_) => Ok(true),
+            Err(error) if strict_afl => Err(error),
+            Err(_) => Ok(false),
+        }
+    }
+
+    fn with_ell_ii(mut self, ell: ExtendedLinkLayer) -> Self {
+        match &mut self {
+            Self::VariableDataStructureWithLongTplHeader {
+                extended_link_layer,
+                ..
+            }
+            | Self::VariableDataStructureWithShortTplHeader {
+                extended_link_layer,
+                ..
+            }
+            | Self::VariableDataStructureWithoutTplHeader {
+                extended_link_layer,
+                ..
+            } => {
+                *extended_link_layer = Some(ell);
+            }
+            Self::ApplicationMessage(message) => message.extended_link_layer = Some(ell),
+            _ => {}
+        }
+        self
+    }
+
     fn parse(data: &'a [u8], strict_afl: bool) -> Result<Self, ApplicationLayerError> {
         if data.first() == Some(&0x90) {
             return Self::parse_authenticated(data, strict_afl);
@@ -1453,7 +1497,12 @@ impl<'a> UserDataBlock<'a> {
                         .ok_or(ApplicationLayerError::InsufficientData)?,
                     extended_link_layer::EllFormat::FormatII,
                 )?;
-                let app_data_offset = 1 + ell_size;
+                let application_data = data
+                    .get(1 + ell_size..)
+                    .ok_or(ApplicationLayerError::InsufficientData)?;
+                if !ell.is_encrypted() && Self::has_ell_ii_inner_ci(application_data, strict_afl)? {
+                    return Ok(Self::parse(application_data, strict_afl)?.with_ell_ii(ell));
+                }
 
                 // Create a ShortTplHeader from ELL fields
                 // For encrypted ELL frames, the ELL fields become the "header"
@@ -1468,9 +1517,7 @@ impl<'a> UserDataBlock<'a> {
                     extended_link_layer: Some(ell),
                     authentication: None,
                     short_tpl_header,
-                    variable_data_block: data
-                        .get(app_data_offset..)
-                        .ok_or(ApplicationLayerError::InsufficientData)?,
+                    variable_data_block: application_data,
                 })
             }
         }

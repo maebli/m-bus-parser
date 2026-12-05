@@ -1881,13 +1881,7 @@ fn meter_and_transport(
             short_tpl_header,
             ..
         }) => {
-            let synthetic = extended_link_layer
-                .as_ref()
-                .is_some_and(|ell| ell.encryption.is_some())
-                && matches!(
-                    short_tpl_header.configuration_field.security_mode(),
-                    SecurityMode::NoEncryption
-                );
+            let synthetic = short_tpl_header.control_information == 0x8d;
             transport.header_kind = Some(if synthetic { "ell" } else { "short_tpl" }.to_string());
             if synthetic {
                 if let Some(ell) = extended_link_layer {
