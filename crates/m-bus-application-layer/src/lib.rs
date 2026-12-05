@@ -1747,8 +1747,11 @@ mod tests {
     fn global_readout_request_does_not_consume_following_records() {
         // 0x7F followed by a valid 8-bit integer record: DIF=0x01, VIF=0x13, data=0x05
         let data: &[u8] = &[0x7F, 0x01, 0x13, 0x05];
-        let records: Vec<_> = DataRecords::new(data, None).flatten().collect();
-        assert_eq!(records.len(), 2);
+        let mut records = DataRecords::new(data, None);
+        assert!(matches!(records.next(), Some(Ok(_))));
+        assert_eq!(records.consumed_bytes(), 1);
+        assert!(matches!(records.next(), Some(Ok(_))));
+        assert!(records.next().is_none());
     }
 
     #[test]

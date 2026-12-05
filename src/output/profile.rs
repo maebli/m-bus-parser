@@ -39,7 +39,7 @@ fn integer(bytes: &[u8], signed: bool, msb_first: bool) -> i128 {
     } else {
         0
     };
-    let append = |value, byte: &u8| (value << 8) | i128::from(*byte);
+    let append = |value, byte: &u8| (value << 8) + i128::from(*byte);
     if msb_first {
         bytes.iter().fold(fill, append)
     } else {

@@ -3983,6 +3983,58 @@ mod tests {
     }
 
     #[test]
+    fn exact_significand_supports_each_signed_integer_width(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        for (dif, width) in [
+            (0x01, 1),
+            (0x02, 2),
+            (0x03, 3),
+            (0x04, 4),
+            (0x06, 6),
+            (0x07, 8),
+        ] {
+            let expected = 17 - (1_i128 << (width * 8 - 2));
+            let data = expected.to_le_bytes();
+            for msb_first in [false, true] {
+                let mut wire = vec![dif, 0x13];
+                let bytes = data.get(..width).ok_or("missing fixed integer bytes")?;
+                if msb_first {
+                    wire.extend(bytes.iter().rev());
+                } else {
+                    wire.extend(bytes);
+                }
+                let record = user_data::DataRecord::try_from(wire.as_slice())?;
+                assert_eq!(
+                    exact_significand(&record, f64::NAN, msb_first),
+                    Some(expected.to_string())
+                );
+            }
+        }
+
+        for (lvar, width, expected) in [
+            (0xF0, 16, "1329227995784915872903807060280344593"),
+            (0xF4, 32, "452312848583266388373324160190187140051835877600158453279131187530910662673"),
+            (0xF5, 48, "153914086704665934422965000391185991426092731525255651046673021110334850669910978950836977558144201721900890587153"),
+            (0xF6, 64, "52374249726338269920211035149241586435466272736689036631732661889538140742474792878132321477214466514414186946040961136147476104734166288853256441430033")
+        ] {
+            let mut data = vec![0; width];
+            *data.first_mut().ok_or("missing first byte")? = 17;
+            *data.last_mut().ok_or("missing last byte")? = 1;
+            for msb_first in [false, true] {
+                let mut wire = vec![0x0D, 0x13, lvar];
+                if msb_first {
+                    wire.extend(data.iter().rev());
+                } else {
+                    wire.extend(&data);
+                }
+                let record = user_data::DataRecord::try_from(wire.as_slice())?;
+                assert_eq!(exact_significand(&record, f64::NAN, msb_first).as_deref(), Some(expected));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn arbitrary_signed_integer_conversion_is_exact() {
         assert_eq!(signed_decimal(&[0xFF], false), Some("-1".to_string()));
         assert_eq!(

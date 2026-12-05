@@ -47,6 +47,23 @@ fn strict_afl_forwards_the_length_error_through_ell_i_and_iii() {
 }
 
 #[test]
+fn malformed_nested_afl_preserves_the_compatible_error_mapping() {
+    let mut bytes = hex::decode(WITH_LENGTH).unwrap();
+    *bytes.get_mut(17).unwrap() = 0;
+    assert_eq!(AuthenticationHeader::parse(&bytes), Err(LENGTH_ERROR));
+    let mut packet = vec![0x8C, 0x20, 0x75];
+    packet.extend(bytes);
+    assert_eq!(
+        parse_application_layer(&packet),
+        Err(ApplicationLayerError::MissingControlInformation)
+    );
+    assert_eq!(
+        parse_application_layer_strict_afl(&packet),
+        Err(LENGTH_ERROR)
+    );
+}
+
+#[test]
 fn strict_afl_accepts_the_header_without_the_optional_length() {
     let bytes = hex::decode(WITHOUT_LENGTH).unwrap();
     assert_eq!(

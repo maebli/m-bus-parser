@@ -586,11 +586,11 @@ fn normalize_record(
         None => {
             let decoded =
                 variable_value_decode(dif, vif, vifes.first().copied(), data, msb_first).ok()?;
-            match (decoded, record.value()) {
-                (DecodedValue::Real(_), Some(DataType::Number(value))) if msb_first => {
+            match (msb_first, decoded, record.value()) {
+                (true, DecodedValue::Real(_), Some(DataType::Number(value))) => {
                     DecodedValue::Real(*value)
                 }
-                (decoded, _) => decoded,
+                (_, decoded, _) => decoded,
             }
         }
     };

@@ -322,6 +322,8 @@ fn legacy_variable_text_uses_the_response_character_order() {
         };
         assert_eq!(text, "AbZ");
         assert_eq!(text, &TextUnit::new(b"ZbA"));
+        assert_ne!(text, "AzB");
+        assert_ne!(text, &TextUnit::new(b"AzB"));
         assert_eq!(text.to_string(), "AbZ");
         assert_eq!(serde_json::to_value(text).unwrap(), "AbZ");
 

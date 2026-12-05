@@ -639,3 +639,32 @@ fn decode_afl_fragments(
     decoded.raw.fragment_frames_hex = frames.iter().map(|frame| hex_string(frame)).collect();
     Ok(decoded)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wireless_downlink_fragment_identifies_the_ell_receiver() {
+        let sender = [0x93, 0x44, 0x78, 0x56, 0x34, 0x12, 0x0A, 0x07];
+        let receiver = [0xA7, 0x3D, 0x78, 0x56, 0x34, 0x12, 0x01, 0x07];
+        let mut packet = vec![25, 0x53];
+        packet.extend(sender);
+        packet.extend([0x8E, 0x00, 0x00]);
+        packet.extend(receiver);
+        packet.extend([0x90, 0x02, 0x01, 0x40, 0x78]);
+
+        let fragments = [hex_string(&packet)];
+        assert_eq!(application_meter(&fragments, true), Some(receiver));
+        assert_eq!(application_meter(&fragments, false), None);
+    }
+
+    #[test]
+    fn multiline_wireless_capture_requires_each_line_to_be_a_complete_packet(
+    ) -> Result<(), OutputError> {
+        let packet = "0A449344785634120A0778";
+        assert!(text_packets(&format!("{packet}\n{packet}"))?.is_some());
+        assert_eq!(text_packets(&format!("{packet}\nAA"))?, None);
+        Ok(())
+    }
+}

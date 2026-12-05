@@ -93,6 +93,58 @@ fn legacy_variable_compact_profiles_use_the_base_reading_wire_order() {
 }
 
 #[test]
+fn differential_profiles_distinguish_binary_sentinels_from_valid_bases() {
+    let profile = "CD018313054101010203";
+    let invalid = readings(&format!("CD0103E20080{profile}"));
+    assert_eq!(invalid.decode_state, "partial");
+    assert_eq!(
+        invalid.diagnostics[0].message,
+        "invalid compact profile base reading"
+    );
+
+    for (base, expected) in [
+        ("CD0103E20001", ["255", "253", "250"]),
+        ("CD0103E20180", ["-32768", "-32770", "-32773"]),
+        ("CD0103C20080", ["7999", "7997", "7994"]),
+    ] {
+        let decoded = readings(&format!("{base}{profile}"));
+        assert_eq!(
+            decoded.decode_state, "complete",
+            "{:?}",
+            decoded.diagnostics
+        );
+        assert_eq!(
+            decoded.records[1].value.value.as_ref().unwrap()["values"],
+            json!(expected)
+        );
+    }
+}
+
+#[test]
+fn bcd_profile_elements_decode_decimal_digits() {
+    let decoded = readings("C20103D007CD018313054901111213");
+    assert_eq!(
+        decoded.decode_state, "complete",
+        "{:?}",
+        decoded.diagnostics
+    );
+    assert_eq!(
+        decoded.records[1].value.value.as_ref().unwrap()["values"],
+        json!(["1989", "1977", "1964"])
+    );
+}
+
+#[test]
+fn inverse_profiles_do_not_treat_a_current_reading_as_a_historical_base() {
+    let decoded = readings("8C0013000100008D00931304FAFE23F1");
+    assert_eq!(decoded.records.len(), 2);
+    assert_eq!(
+        decoded.records[1].value.value,
+        Some(json!({ "interval": "1 month", "differences": ["-0.123"] }))
+    );
+}
+
+#[test]
 fn differential_profiles_require_a_valid_matching_base() {
     let profile = "CD018313054101010203";
     let invalid = readings(&format!("C201030100C201030080{profile}010301"));
