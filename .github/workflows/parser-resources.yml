@@ -17,6 +17,27 @@ env:
   BENCH_HISTORY_TAG: bench-history
 
 jobs:
+  lean:
+    name: Lean validation proofs
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      PRODUCTION_WIRED_CRATE: ${{ github.workspace }}/crates/wired-mbus-link-layer
+      PRODUCTION_FORMAT_A_CRATE: ${{ github.workspace }}/crates/wireless-mbus-link-layer
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install pinned proof tools
+        run: bash .github/scripts/install-site-lean.sh
+      - name: Wired frame structure and checksum
+        run: make -C verification production-wired LEAN=lean
+      - name: Wireless Format A CRC
+        run: make -C verification production-format-a LEAN=lean
+      - name: OMS CI membership and direction
+        run: make -C verification site-ci-rules LEAN=lean
+
   measure:
     runs-on: ubuntu-24.04
     permissions:
@@ -148,11 +169,12 @@ jobs:
         run: exit 1
 
   publish:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: measure
+    if: ${{ !cancelled() && needs.measure.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    needs: [measure, lean]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read
     env:
       PAGES_ARTIFACT_NAME: github-pages-${{ github.run_attempt }}
     outputs:
@@ -276,6 +298,11 @@ jobs:
           if [ -f wasm/pkg-web/m_bus_parser_wasm_pack_bg.js ]; then
             cp wasm/pkg-web/m_bus_parser_wasm_pack_bg.js docs/
           fi
+      - name: Link the checked Lean results
+        if: ${{ !cancelled() && needs.lean.result == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" | python3 .github/scripts/link-lean-results.py
       - name: Upload site artifact
         if: ${{ !cancelled() }}
         id: upload

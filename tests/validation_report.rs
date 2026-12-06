@@ -31,6 +31,9 @@ fn record_failure_keeps_the_frame_result_and_record_offset() {
         finding(&report, "Wireless CRC")["status"],
         "could_not_check"
     );
+    let ci = finding(&report, "Outer CI field");
+    assert_eq!(ci["proof"], "oms-ci");
+    assert!(ci["source_url"].is_string());
     let record = finding(&report, "Application decoding");
     assert_eq!(record["status"], "failed");
     assert_eq!(record["offset_start"], 3);
@@ -63,10 +66,16 @@ fn format_a_block_crcs_are_checked_when_present() {
         wire.extend_from_slice(block);
         wire.extend_from_slice(&wireless_mbus_link_layer::crc16_en13757(block).to_be_bytes());
     }
-    assert_eq!(
-        finding(&report(&hex::encode(wire)), "Wireless CRC")["status"],
-        "passed"
-    );
+    let complete = report(&hex::encode(&wire));
+    let crc = finding(&complete, "Wireless CRC");
+    assert_eq!(crc["status"], "passed");
+    assert_eq!(crc["proof"], "format-a");
+
+    wire.truncate(wire.len() - 2);
+    let incomplete = report(&hex::encode(&wire));
+    let crc = finding(&incomplete, "Wireless CRC");
+    assert_eq!(crc["status"], "could_not_check");
+    assert!(crc.get("proof").is_none());
 }
 
 #[test]
@@ -83,6 +92,7 @@ fn meter_tag_verdict_uses_the_meter_assignment_and_record_context() {
         let tag = finding(&output, "Tag for device type");
         assert_eq!(tag["status"], expected, "{telegram}");
         assert_eq!(tag["record_number"], 1);
+        assert!(tag.get("proof").is_none());
     }
 }
 

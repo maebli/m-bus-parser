@@ -4,6 +4,10 @@ use m_bus_core::{ConfigurationField, DeviceType, Function};
 use super::{LayerFields, finding, uplink_ci};
 use crate::telegram::{Link, RuleFinding};
 
+fn listed_ci(ci: u8, specified_direction: Option<bool>) -> bool {
+    specified_direction.is_some() || matches!(ci, 0x8c | 0x8e | 0x90 | 0xcf)
+}
+
 impl LayerFields {
     pub(super) fn check_transport_header(self, link: Link, results: &mut Vec<RuleFinding>) {
         let function = link.function();
@@ -102,7 +106,7 @@ impl LayerFields {
             .chain(self.application_ci.filter(|ci| Some(*ci) != self.outer_ci));
         for ci in ci_fields {
             let specified_direction = uplink_ci(ci);
-            let listed = specified_direction.is_some() || matches!(ci, 0x8c | 0x8e | 0x90 | 0xcf);
+            let listed = listed_ci(ci, specified_direction);
             results.push(finding(
                 if Some(ci) == self.outer_ci {
                     "Outer CI field"
