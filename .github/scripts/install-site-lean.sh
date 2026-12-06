@@ -17,8 +17,10 @@ rustup toolchain install nightly-2026-11-25 --profile minimal --component rustc-
 
 export PATH="$lean/bin:$PATH"
 cd "$aeneas/backends/lean"
-mapfile -t modules < <(awk '/^(public )?import Mathlib\./ { print ($1 == "public" ? $3 : $2) }' $(find Aeneas AeneasMeta -name '*.lean') | sort -u)
+mapfile -t modules < <(find Aeneas AeneasMeta -name '*.lean' -exec \
+    awk '/^(public )?import Mathlib\./ { print ($1 == "public" ? $3 : $2) }' {} + | sort -u)
 MATHLIB_NO_CACHE_ON_UPDATE=1 lake exe cache get "${modules[@]}" Mathlib.Tactic.FinCases
+lake build Batteries.Data.BitVec.Lemmas
 echo "$lean/bin" >> "$GITHUB_PATH"
 {
     echo "AENEAS_HOME=$aeneas"
