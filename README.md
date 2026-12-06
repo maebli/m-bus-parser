@@ -173,8 +173,17 @@ Add to `Cargo.toml`:
 
 ```toml
 [dependencies]
-m-bus-parser = { version = "0.5", features = ["std", "serde"] }
+m-bus-parser = { version = "0.9", features = ["std", "serde"] }
 ```
+
+### Validate wireless Format A frames
+
+Use `m_bus_parser::FormatAFrame::new_strict(&bytes)` when the input includes
+the wireless link CRCs. It returns `Some(frame)` only if the declared length
+matches, the control information (CI) byte is present, and every block passes
+its CRC check. Read `frame.bytes()` to iterate over the frame with the CRCs
+removed. The existing `FormatAFrame::new` remains available for captures with
+a valid header CRC and a nonstandard trailing layout.
 
 ### Parse a wired frame
 
@@ -276,7 +285,7 @@ The core parsing types are `no_std` compatible. Disable default features:
 
 ```toml
 [dependencies]
-m-bus-parser = { version = "0.5", default-features = false }
+m-bus-parser = { version = "0.9", default-features = false }
 ```
 
 To consume transformed bytes without a frame-sized destination buffer:
