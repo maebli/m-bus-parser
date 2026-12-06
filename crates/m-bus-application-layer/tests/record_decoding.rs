@@ -410,3 +410,106 @@ fn adjacent_main_vif_codes_keep_their_own_labels() {
         assert!(record.value_information().unwrap().labels().eq([label]));
     }
 }
+
+#[test]
+fn main_extension_decodes_nominal_transmission_periods_and_battery_years() {
+    use m_bus_application_layer::value_information::{Unit, UnitName, ValueLabel};
+
+    for (selector, label, unit) in [
+        (
+            0x3C,
+            ValueLabel::PeriodOfNormalDataTransmission,
+            UnitName::Second,
+        ),
+        (
+            0x3D,
+            ValueLabel::PeriodOfNormalDataTransmission,
+            UnitName::Minute,
+        ),
+        (
+            0x3E,
+            ValueLabel::PeriodOfNormalDataTransmission,
+            UnitName::Hour,
+        ),
+        (
+            0x3F,
+            ValueLabel::PeriodOfNormalDataTransmission,
+            UnitName::Day,
+        ),
+        (0x6F, ValueLabel::OperatingTimeBattery, UnitName::Year),
+    ] {
+        let wire = [0x01, 0xFD, selector, 42, 0x01, 0x13, 9];
+        let mut records = parse_data_records(&wire);
+        let record = records.next().unwrap().unwrap();
+        let metadata = record.value_information().unwrap();
+        assert!(metadata.labels().eq([label]), "FD {selector:02X}");
+        assert!(
+            metadata.units().eq([Unit {
+                name: unit,
+                exponent: 1
+            }]),
+            "FD {selector:02X}"
+        );
+        assert_eq!(metadata.decimal_scale_exponent, 0);
+        assert_eq!(record.raw_bytes(), &wire[..4]);
+        assert_eq!(records.next().unwrap().unwrap().raw_bytes(), &wire[4..]);
+        assert!(records.next().is_none());
+    }
+}
+
+#[test]
+fn main_extension_wireless_container_keeps_its_payload_and_following_record() {
+    use m_bus_application_layer::value_information::ValueLabel;
+
+    let wire = [0x0D, 0xFD, 0x3B, 2, 0x12, 0x34, 0x01, 0x13, 9];
+    let mut records = parse_data_records(&wire);
+    let record = records.next().unwrap().unwrap();
+    assert!(record
+        .value_information()
+        .unwrap()
+        .labels()
+        .eq([ValueLabel::DataContainerForWmbusProtocol]));
+    assert_eq!(record.raw_bytes(), &wire[..6]);
+    assert_eq!(records.next().unwrap().unwrap().raw_bytes(), &wire[6..]);
+    assert!(records.next().is_none());
+}
+
+#[test]
+fn main_extension_distinguishes_tariff_timing_from_day_change() {
+    use m_bus_application_layer::{
+        data_information::DataType,
+        value_information::{UnitName, ValueLabel},
+    };
+
+    for (selector, label, unit) in [
+        (0x30, ValueLabel::StartOfTariff, None),
+        (0x31, ValueLabel::DurationOfTariff, Some(UnitName::Minute)),
+        (0x32, ValueLabel::DurationOfTariff, Some(UnitName::Hour)),
+        (0x33, ValueLabel::DurationOfTariff, Some(UnitName::Day)),
+        (0x34, ValueLabel::PeriodOfTariff, Some(UnitName::Second)),
+        (0x35, ValueLabel::PeriodOfTariff, Some(UnitName::Minute)),
+        (0x36, ValueLabel::PeriodOfTariff, Some(UnitName::Hour)),
+        (0x37, ValueLabel::PeriodOfTariff, Some(UnitName::Day)),
+        (0x38, ValueLabel::PeriodOfTariff, Some(UnitName::Month)),
+        (0x39, ValueLabel::PeriodOfTariff, Some(UnitName::Year)),
+        (0x65, ValueLabel::TimePointOfDayChange, None),
+    ] {
+        let wire = [0x01, 0xFD, selector | 0x80, 0x77, 42, 0x01, 0x13, 9];
+        let mut records = parse_data_records(&wire);
+        let record = records.next().unwrap().unwrap();
+        let metadata = record.value_information().unwrap();
+        assert!(metadata.labels().eq([label]), "FD {selector:02X}");
+        assert!(
+            metadata
+                .units()
+                .map(|u| (u.name, u.exponent))
+                .eq(unit.map(|name| (name, 1))),
+            "FD {selector:02X}"
+        );
+        assert_eq!(metadata.decimal_scale_exponent, 1);
+        assert_eq!(record.raw_bytes(), &wire[..5]);
+        assert_eq!(record.data.value, Some(DataType::Number(42.0)));
+        assert_eq!(records.next().unwrap().unwrap().raw_bytes(), &wire[5..]);
+        assert!(records.next().is_none());
+    }
+}

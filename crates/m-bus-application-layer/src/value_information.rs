@@ -570,29 +570,48 @@ fn head_vif_info(
                     units: &[unit!(Year)],
                     ..VifInfo::EMPTY
                 },
-                0x30 => labels!(ValueLabel::DimensionlessHCA),
-                0x31 => labels!(ValueLabel::DataContainerForWmbusProtocol),
-                0x32 => VifInfo {
-                    labels: &[ValueLabel::PeriodOfNormalDataTransmission],
-                    units: &[unit!(Second)],
+                0x30 => labels!(ValueLabel::StartOfTariff),
+                0x31..=0x33 => VifInfo {
+                    labels: &[ValueLabel::DurationOfTariff],
+                    units: match first_vife_data & 0b11 {
+                        1 => &[unit!(Minute)],
+                        2 => &[unit!(Hour)],
+                        _ => &[unit!(Day)],
+                    },
                     ..VifInfo::EMPTY
                 },
-                0x33 => VifInfo {
-                    labels: &[ValueLabel::PeriodOfNormalDataTransmission],
-                    units: &[unit!(Meter)],
+                0x34..=0x37 => VifInfo {
+                    labels: &[ValueLabel::PeriodOfTariff],
+                    units: match first_vife_data & 0b11 {
+                        0 => &[unit!(Second)],
+                        1 => &[unit!(Minute)],
+                        2 => &[unit!(Hour)],
+                        _ => &[unit!(Day)],
+                    },
                     ..VifInfo::EMPTY
                 },
-                0x34 => VifInfo {
-                    labels: &[ValueLabel::PeriodOfNormalDataTransmission],
-                    units: &[unit!(Hour)],
+                0x38 => VifInfo {
+                    labels: &[ValueLabel::PeriodOfTariff],
+                    units: &[unit!(Month)],
                     ..VifInfo::EMPTY
                 },
-                0x35 => VifInfo {
-                    labels: &[ValueLabel::PeriodOfNormalDataTransmission],
-                    units: &[unit!(Day)],
+                0x39 => VifInfo {
+                    labels: &[ValueLabel::PeriodOfTariff],
+                    units: &[unit!(Year)],
                     ..VifInfo::EMPTY
                 },
                 0x3A => labels!(ValueLabel::Dimensionless),
+                0x3B => labels!(ValueLabel::DataContainerForWmbusProtocol),
+                0x3C..=0x3F => VifInfo {
+                    labels: &[ValueLabel::PeriodOfNormalDataTransmission],
+                    units: match first_vife_data & 0b11 {
+                        0 => &[unit!(Second)],
+                        1 => &[unit!(Minute)],
+                        2 => &[unit!(Hour)],
+                        _ => &[unit!(Day)],
+                    },
+                    ..VifInfo::EMPTY
+                },
                 0x40..=0x4F => VifInfo {
                     labels: &[ValueLabel::Voltage],
                     units: &[unit!(Volt)],
@@ -610,7 +629,7 @@ fn head_vif_info(
                 0x62 => labels!(ValueLabel::ControlSignal),
                 0x63 => labels!(ValueLabel::DayOfWeek),
                 0x64 => labels!(ValueLabel::WeekNumber),
-                0x65 => labels!(ValueLabel::TimePointOfChangeOfTariff),
+                0x65 => labels!(ValueLabel::TimePointOfDayChange),
                 0x66 => labels!(ValueLabel::StateOfParameterActivation),
                 0x67 => labels!(ValueLabel::SpecialSupplierInformation),
                 0x68 => VifInfo {
@@ -650,7 +669,7 @@ fn head_vif_info(
                 },
                 0x6F => VifInfo {
                     labels: &[ValueLabel::OperatingTimeBattery],
-                    units: &[unit!(Hour)],
+                    units: &[unit!(Year)],
                     ..VifInfo::EMPTY
                 },
                 0x70 => VifInfo {
@@ -1843,6 +1862,10 @@ pub enum ValueLabel {
     CarbonMonoxideAlarmStatus,
     HeatAlarmStatus,
     DoorWindowLockStatus,
+    StartOfTariff,
+    DurationOfTariff,
+    PeriodOfTariff,
+    TimePointOfDayChange,
 }
 
 #[cfg(feature = "std")]

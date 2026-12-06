@@ -477,3 +477,15 @@ fn oms_nested_sensor_readings_use_declared_units_and_decimal_scales() {
         );
     }
 }
+
+#[test]
+fn annex_b_nominal_transmission_period_uses_seconds_and_minutes() {
+    let decoded = readings("01FD3C2A01FD3D2A");
+    assert_eq!(decoded.decode_state, "complete");
+    assert_eq!(decoded.records.len(), 2);
+    for (record, unit) in decoded.records.iter().zip(["s", "min"]) {
+        assert_eq!(record.quantities, ["Period of normal data transmission"]);
+        assert_eq!(record.unit.as_deref(), Some(unit));
+        assert_eq!(record.value.value, Some(json!("42")));
+    }
+}
