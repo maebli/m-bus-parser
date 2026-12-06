@@ -124,6 +124,9 @@ impl ProfileNumber {
 }
 
 fn base_number(record: &user_data::DataRecord<'_>, msb_first: bool) -> Option<ProfileNumber> {
+    if let Some(value) = record.unsigned_integer_value(msb_first) {
+        return Some(ProfileNumber::Integer(i128::from(value)));
+    }
     let value = match record.value()? {
         DataType::Number(number) | DataType::LossyNumber(number) => *number,
         _ => return None,

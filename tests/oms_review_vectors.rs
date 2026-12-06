@@ -489,3 +489,40 @@ fn annex_b_nominal_transmission_period_uses_seconds_and_minutes() {
         assert_eq!(record.value.value, Some(json!("42")));
     }
 }
+
+#[test]
+fn main_vife_type_c_renders_unsigned_integer_without_float_rounding() {
+    let decoded = readings("07FD08FEFFFFFFFFFFFFFF0113FF");
+    assert_eq!(decoded.decode_state, "complete");
+    assert_eq!(decoded.records.len(), 2);
+    assert_eq!(
+        decoded.records[0].value.value,
+        Some(json!("18446744073709551614"))
+    );
+    assert_eq!(decoded.records[1].value.value, Some(json!("-0.001")));
+}
+
+#[test]
+fn main_vife_type_c_renders_the_exact_magnitude_in_legacy_xml() {
+    let payload = hex::decode("7807FD08FEFFFFFFFFFFFFFF").unwrap();
+    let input = hex::encode(wireless_frame("449344785634120A07", &payload));
+    let xml = m_bus_parser::serialize_mbus_data(&input, "xml", None);
+    assert!(
+        xml.contains("<Value>18446744073709551614.000000</Value>"),
+        "{xml}"
+    );
+}
+
+#[test]
+fn type_c_base_readings_remain_unsigned_in_compact_profiles() {
+    let decoded = readings("C101FD3CFECD01FDBC13054101010203");
+    assert_eq!(
+        decoded.decode_state, "complete",
+        "{:?}",
+        decoded.diagnostics
+    );
+    assert_eq!(
+        decoded.records[1].value.value.as_ref().unwrap()["values"],
+        json!(["253", "251", "248"])
+    );
+}

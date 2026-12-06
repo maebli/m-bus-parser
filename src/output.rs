@@ -2693,6 +2693,9 @@ fn exact_significand(
     parsed: f64,
     msb_first: bool,
 ) -> Option<String> {
+    if let Some(value) = record.unsigned_integer_value(msb_first) {
+        return Some(value.to_string());
+    }
     let information = record.data_information()?;
     let header_size = record.data_record_header.get_size();
     let data = record.raw_bytes().get(header_size..)?;

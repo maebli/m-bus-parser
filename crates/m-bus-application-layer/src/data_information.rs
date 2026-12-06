@@ -713,6 +713,26 @@ fn bcd_to_value_floating(
     })
 }
 
+pub(crate) fn read_unsigned_integer(
+    payload: &[u8],
+    width: usize,
+    msb_first: bool,
+) -> Result<u64, DataRecordError> {
+    let bytes = payload
+        .get(..width)
+        .ok_or(DataRecordError::InsufficientData)?;
+    let append = |value, &byte| (value << 8) | u64::from(byte);
+    let value = if msb_first {
+        bytes.iter().fold(0, append)
+    } else {
+        bytes.iter().rev().fold(0, append)
+    };
+    if value == u64::MAX >> (64 - width * 8) {
+        return Err(DataInformationError::InvalidValueInformation.into());
+    }
+    Ok(value)
+}
+
 fn integer_to_value_internal(data: &[u8], byte_size: usize, msb_first: bool) -> Data<'_> {
     let is_empty_integer = byte_size == 0;
     if is_empty_integer {
@@ -825,6 +845,22 @@ impl DataFieldCoding {
         input: &'a [u8],
         msb_first: bool,
     ) -> Result<Data<'a>, DataRecordError> {
+        self.parse_with_unsigned_width(input, msb_first, None)
+    }
+
+    pub(crate) fn parse_with_unsigned_width<'a>(
+        &self,
+        input: &'a [u8],
+        msb_first: bool,
+        unsigned_width: Option<usize>,
+    ) -> Result<Data<'a>, DataRecordError> {
+        if let Some(width) = unsigned_width {
+            let value = read_unsigned_integer(input, width, msb_first)?;
+            return Ok(Data {
+                value: Some(DataType::Number(value as f64)),
+                size: width,
+            });
+        }
         macro_rules! bcd_to_value {
             ($data:expr, $num_digits:expr) => {{
                 bcd_to_value_internal($data, $num_digits, 1, msb_first)

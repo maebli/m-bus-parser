@@ -579,28 +579,37 @@ fn normalize_record(
         .and_then(|chars| chars.as_ascii_str())
         .map(|text| text.chars().rev().collect());
 
-    let value = match profile.and_then(|profile| profile.value) {
-        Some(value) => DecodedValue::Str(value.to_string()),
-        None => {
-            let decoded =
-                variable_value_decode(dif, vif, vifes.first().copied(), data, msb_first).ok()?;
-            match (msb_first, decoded, record.value()) {
-                (true, DecodedValue::Real(_), Some(DataType::Number(value))) => {
-                    DecodedValue::Real(*value)
-                }
-                (_, decoded, _) => decoded,
+    let (unit, quantity, normalized_value) = if let Some(value) =
+        profile.and_then(|profile| profile.value)
+    {
+        let (unit, _, quantity) = vib_unit_normalize(vif, &vifes, &custom_vif, 0.0)?;
+        (unit, quantity, DecodedValue::Str(value.to_string()))
+    } else if let Some(value) = record.unsigned_integer_value(msb_first) {
+        let (unit, factor, quantity) = vib_unit_normalize(vif, &vifes, &custom_vif, 1.0)?;
+        let value = if factor.fract() == 0.0 && (0.0..=u64::MAX as f64).contains(&factor) {
+            DecodedValue::Str(format!("{}.000000", u128::from(value) * factor as u128))
+        } else {
+            DecodedValue::Real(value as f64 * factor)
+        };
+        (unit, quantity, value)
+    } else {
+        let decoded =
+            variable_value_decode(dif, vif, vifes.first().copied(), data, msb_first).ok()?;
+        let value = match (msb_first, decoded, record.value()) {
+            (true, DecodedValue::Real(_), Some(DataType::Number(value))) => {
+                DecodedValue::Real(*value)
             }
-        }
-    };
-
-    let (unit, quantity, normalized_value) = match value {
-        DecodedValue::Real(raw) => {
-            let (unit, scaled, quantity) = vib_unit_normalize(vif, &vifes, &custom_vif, raw)?;
-            (unit, quantity, DecodedValue::Real(scaled))
-        }
-        DecodedValue::Str(text) => {
-            let (unit, _, quantity) = vib_unit_normalize(vif, &vifes, &custom_vif, 0.0)?;
-            (unit, quantity, DecodedValue::Str(text))
+            (_, decoded, _) => decoded,
+        };
+        match value {
+            DecodedValue::Real(raw) => {
+                let (unit, scaled, quantity) = vib_unit_normalize(vif, &vifes, &custom_vif, raw)?;
+                (unit, quantity, DecodedValue::Real(scaled))
+            }
+            DecodedValue::Str(text) => {
+                let (unit, _, quantity) = vib_unit_normalize(vif, &vifes, &custom_vif, 0.0)?;
+                (unit, quantity, DecodedValue::Str(text))
+            }
         }
     };
 

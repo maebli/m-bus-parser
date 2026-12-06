@@ -513,3 +513,116 @@ fn main_extension_distinguishes_tariff_timing_from_day_change() {
         assert!(records.next().is_none());
     }
 }
+
+#[test]
+fn main_vife_unsigned_binary_and_bcd_preserve_the_following_record() {
+    use m_bus_application_layer::data_information::DataType;
+
+    let wire = [
+        0x01, 0xFD, 0x3C, 0xFE, 0x09, 0xFD, 0x35, 0xF9, 0x01, 0x13, 0xFF,
+    ];
+    let mut records = parse_data_records(&wire);
+    assert_eq!(
+        records.next().unwrap().unwrap().value(),
+        Some(&DataType::Number(254.0))
+    );
+    assert_eq!(
+        records.next().unwrap().unwrap().value(),
+        Some(&DataType::Number(-9.0))
+    );
+    assert_eq!(
+        records.next().unwrap().unwrap().value(),
+        Some(&DataType::Number(-1.0))
+    );
+    assert_eq!(records.consumed_bytes(), wire.len());
+}
+
+#[test]
+fn main_vife_type_c_decodes_fixed_widths_in_both_orders_and_recovers_invalid_values() {
+    use m_bus_application_layer::data_information::{DataInformationError, DataType};
+    use m_bus_application_layer::variable_user_data::DataRecordError;
+
+    for (dif, width) in [
+        (0x01, 1),
+        (0x02, 2),
+        (0x03, 3),
+        (0x04, 4),
+        (0x06, 6),
+        (0x07, 8),
+    ] {
+        let max_valid = (u64::MAX >> (64 - width * 8)) - 1;
+        for msb_first in [false, true] {
+            let mut frame = if msb_first {
+                vec![0x76, 0x12, 0x34, 0x56, 0x78, 0x40, 0x24]
+            } else {
+                vec![0x72, 0x78, 0x56, 0x34, 0x12, 0x24, 0x40]
+            };
+            frame.extend([1, 7, 0x10, 0, 0, 0]);
+            frame.extend([dif, 0xFD, 0xBC, 0x76]);
+            if msb_first {
+                frame.extend(&max_valid.to_be_bytes()[8 - width..]);
+            } else {
+                frame.extend(&max_valid.to_le_bytes()[..width]);
+            }
+            frame.extend([dif, 0xFD, 0x3C]);
+            frame.extend([0xFF; 8].iter().take(width));
+            frame.extend([0x01, 0x13, 0xFF]);
+
+            let block = parse_application_layer(&frame).unwrap();
+            let mut records = block.data_records().unwrap();
+            let unsigned = records.next().unwrap().unwrap();
+            assert_eq!(unsigned.unsigned_integer_value(msb_first), Some(max_valid));
+            assert_eq!(unsigned.value(), Some(&DataType::Number(max_valid as f64)));
+            assert_eq!(unsigned.raw_bytes().len(), width + 4);
+            assert_eq!(
+                records.next().unwrap().unwrap_err(),
+                DataRecordError::DataInformationError(
+                    DataInformationError::InvalidValueInformation
+                )
+            );
+            let control = records.next().unwrap().unwrap();
+            assert_eq!(control.value(), Some(&DataType::Number(-1.0)));
+            assert_eq!(control.unsigned_integer_value(msb_first), None);
+            assert!(records.next().is_none());
+        }
+
+        let truncated_wire = [dif, 0xFD, 0x3C];
+        let truncated = parse_data_records(&truncated_wire).next().unwrap();
+        assert_eq!(truncated.unwrap_err(), DataRecordError::InsufficientData);
+    }
+}
+
+#[test]
+fn only_the_listed_main_selectors_choose_type_c() {
+    use m_bus_application_layer::data_information::DataType;
+
+    let expected_unsigned = [
+        0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16,
+        0x18, 0x19, 0x1C, 0x1D, 0x20, 0x21, 0x22, 0x23, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F, 0x31, 0x32,
+        0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3C, 0x3D, 0x3E, 0x3F, 0x63, 0x64, 0x66, 0x67,
+        0x68, 0x69, 0x6A, 0x6B, 0x74, 0x75,
+    ];
+    for code in 0..=0x7F {
+        let wire = [0x01, 0xFD, code, 0xFE];
+        let record = parse_data_records(&wire).next().unwrap().unwrap();
+        let unsigned = expected_unsigned.contains(&code);
+        assert_eq!(
+            record.unsigned_integer_value(false),
+            unsigned.then_some(254)
+        );
+        let number = if unsigned { 254.0 } else { -2.0 };
+        assert_eq!(
+            record.value(),
+            Some(&DataType::Number(number)),
+            "{code:02X}"
+        );
+    }
+    for wire in [
+        [0x01, 0xFD, 0xFD, 0x3C, 0xFE],
+        [0x01, 0xFD, 0xBA, 0x3C, 0xFE],
+    ] {
+        let record = parse_data_records(&wire).next().unwrap().unwrap();
+        assert_eq!(record.unsigned_integer_value(false), None);
+        assert_eq!(record.value(), Some(&DataType::Number(-2.0)));
+    }
+}
