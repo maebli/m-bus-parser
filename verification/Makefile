@@ -514,6 +514,19 @@ wireless: crc-polynomial identification manufacturer-code
 	$(CHECK) -R wireless -o "$(PROOF_DIR)/CompatibleFrameProof.olean" wireless/CompatibleFrameProof.lean
 	$(CHECK) -R wireless -o "$(PROOF_DIR)/NormalizedBytesProof.olean" wireless/NormalizedBytesProof.lean
 
+.PHONY: site-ci-rules
+site-ci-rules: oms-ci-profile oms-direction-table
+	@set -e; scratch=$$(mktemp -d "$(PROOF_DIR)/site-ci.XXXXXX"); trap 'rm -rf "$$scratch"' EXIT; \
+		git -C .. archive --output="$$scratch/product.tar" HEAD; \
+		tar -xf "$$scratch/product.tar" -C "$$scratch"; \
+		python3 application/expand_direction_ranges.py "$$scratch/crates/m-bus-oms-rules/src/layers.rs"; \
+		cd "$$scratch/crates/m-bus-oms-rules"; $(CHARON) \
+			--start-from crate::layers::uplink_ci --start-from crate::layers::transport::listed_ci \
+			--include 'core::option::_::is_some' --dest-file "$(PROOF_DIR)/site_ci.llbc" -- --lib --locked
+	$(EXTRACT) -filter-trait-methods "$(PROOF_DIR)/site_ci.llbc"
+	$(CHECK) -R "$(PROOF_DIR)" -o "$(PROOF_DIR)/SiteCi.olean" "$(PROOF_DIR)/SiteCi.lean"
+	$(CHECK) -R application application/SiteCiProof.lean
+
 .PHONY: production-wired
 production-wired: tools
 	@test -n "$(PRODUCTION_WIRED_CRATE)" || { echo 'Set PRODUCTION_WIRED_CRATE to the wired-mbus-link-layer directory'; exit 1; }

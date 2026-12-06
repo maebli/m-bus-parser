@@ -16,6 +16,8 @@ struct Finding<'a> {
     reference: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     source_url: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    proof: Option<&'static str>,
 }
 
 impl<'a> Finding<'a> {
@@ -29,7 +31,13 @@ impl<'a> Finding<'a> {
             record_number: None,
             reference: None,
             source_url: None,
+            proof: None,
         }
+    }
+
+    fn with_proof(mut self, proof: Option<&'static str>) -> Self {
+        self.proof = proof;
+        self
     }
 }
 
@@ -54,19 +62,25 @@ fn frame_checks(frame: &DecodedOutput, rows: &mut Vec<Finding<'_>>) {
                 [0x68, a, b, 0x68, .., 0x16] => a == b && bytes.len() == usize::from(*a) + 6,
                 _ => false,
             };
-            rows.push(Finding::new(
-                "M-Bus",
-                "Wired frame structure",
-                if valid { Passed } else { Failed },
-                "Checks the frame delimiters and the length for this frame type.",
-            ));
-            if kind != "single_character" {
-                rows.push(Finding::new(
+            rows.push(
+                Finding::new(
                     "M-Bus",
-                    "Wired checksum",
-                    Passed,
-                    "The link decoder verified the frame checksum.",
-                ));
+                    "Wired frame structure",
+                    if valid { Passed } else { Failed },
+                    "Checks the frame delimiters and the length for this frame type.",
+                )
+                .with_proof(valid.then_some("wired")),
+            );
+            if kind != "single_character" {
+                rows.push(
+                    Finding::new(
+                        "M-Bus",
+                        "Wired checksum",
+                        Passed,
+                        "The link decoder verified the frame checksum.",
+                    )
+                    .with_proof(Some("wired")),
+                );
             }
         }
         "wireless" => {
@@ -104,7 +118,11 @@ fn frame_checks(frame: &DecodedOutput, rows: &mut Vec<Finding<'_>>) {
                     "No verifiable CRC was identified in the capture.",
                 )
             };
-            rows.push(Finding::new("M-Bus", "Wireless CRC", status, detail));
+            rows.push(
+                Finding::new("M-Bus", "Wireless CRC", status, detail).with_proof(
+                    (standard_blocks && frame.raw.format_a_crc_stripped).then_some("format-a"),
+                ),
+            );
         }
         _ => {}
     }
@@ -201,6 +219,14 @@ pub(super) fn report(frame: &DecodedOutput, oms: &OmsReport, telegram: usize) ->
             "OMS"
         };
         let mut row = Finding::new(group, finding.rule, finding.status, finding.detail);
+        if matches!(finding.status, Passed | Failed)
+            && matches!(
+                finding.rule,
+                "Outer CI field" | "Application CI field" | "CI transmission direction"
+            )
+        {
+            row.proof = Some("oms-ci");
+        }
         row.reference = Some(finding.reference);
         row.source_url = Some(finding.source_url);
         row.record_number = finding.record_number;

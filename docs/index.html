@@ -3,6 +3,7 @@
 
 <head>
     <meta charset="utf-8">
+    <script type="application/json" id="lean-runs">{}</script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="./favicon.ico">
     <title>M-Bus Parser (Wired & Wireless)</title>
@@ -1966,7 +1967,7 @@
             <section class="oms-report">
                 <h3 id="oms-report-heading"><span></span><small></small></h3>
                 <p class="oms-scope">Checks use the selected telegram and any preceding telegrams in the capture.
-                    <a href="https://github.com/maebli/m-bus-parser/pull/234" target="_blank" rel="noopener noreferrer">Lean verification · partial coverage</a>
+                    <a class="lean-summary" href="https://github.com/maebli/m-bus-parser/tree/main/verification" target="_blank" rel="noopener noreferrer">Lean proof source · partial coverage</a>
                 </p>
                 <table aria-labelledby="oms-report-heading">
                     <thead><tr><th scope="col">Result</th><th scope="col">Rule</th><th scope="col" class="reference-column">Reference</th></tr></thead>
@@ -2172,6 +2173,12 @@
             view.querySelector('h3 span').textContent = `Validation · ${report.passed}/${report.assessed} passed`;
             if (report.unchecked) view.querySelector('h3 small').textContent = `${report.unchecked} could not be checked`;
 
+            const leanRuns = JSON.parse(document.getElementById('lean-runs').textContent);
+            if (leanRuns.summary) {
+                const summary = view.querySelector('.lean-summary');
+                summary.href = leanRuns.summary;
+                summary.textContent = 'Lean run results · partial coverage';
+            }
             const labels = { passed: 'Passed', failed: 'Failed', could_not_check: 'Could not check', not_applicable: 'Not applicable' };
             const reportTable = view.querySelector('table');
             for (const group of new Set(report.findings.map(finding => finding.group))) {
@@ -2212,8 +2219,8 @@
                     citation.className = 'rule-reference reference-column';
                     const references = [];
                     if (finding.source_url) references.push([finding.reference, finding.source_url]);
-                    if (group === 'M-Bus' && finding.rule === 'Wired checksum' && finding.status === 'passed') {
-                        references.push(['View Lean proof', 'https://github.com/maebli/m-bus-parser/blob/dd767c84a3ca3477192d915fa863b3ab835ae5ff/verification/wired/ProductionWiredChecksumProof.lean#L45-L71']);
+                    if (finding.proof && leanRuns[finding.proof]) {
+                        references.push(['Lean run result', leanRuns[finding.proof]]);
                     }
                     if (!references.length) continue;
                     const inline = document.createElement('span');

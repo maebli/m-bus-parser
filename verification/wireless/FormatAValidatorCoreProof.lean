@@ -299,4 +299,6 @@ theorem compatible_correct (splitLast : SplitLastChunkLaw)
         ten, Slice.length, wireless_mbus_link_layer.core.option.Option.Insts.CoreOpsTry_traitTry.branch,
         noneResidual, spec_ok]
 
+#print axioms compatible_correct
+
 end ActualFormatAValidator
