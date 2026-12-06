@@ -651,3 +651,41 @@ fn nested_remaining_battery_lifetime_uses_type_c_and_keeps_other_payloads() {
     assert_eq!(moisture.value(), Some(&DataType::Number(-2.0)));
     assert_eq!(records.consumed_bytes(), wire.len());
 }
+
+#[test]
+fn orthogonal_per_litre_preserves_negative_dimension() {
+    use m_bus_application_layer::value_information::{Unit, UnitName};
+
+    let wire = [0x01, 0x93, 0xAC, 0x2C, 42];
+    let record = parse_data_records(&wire).next().unwrap().unwrap();
+    let metadata = record.value_information().unwrap();
+    let per_litre = Unit {
+        name: UnitName::Liter,
+        exponent: -1,
+    };
+    assert!(metadata.units().eq([
+        Unit {
+            name: UnitName::Meter,
+            exponent: 3,
+        },
+        per_litre,
+        per_litre,
+    ]));
+}
+
+#[test]
+fn orthogonal_date_selectors_preserve_period_boundaries() {
+    use m_bus_application_layer::value_information::ValueLabel;
+
+    let wire = [0x04, 0xED, 0xEA, 0xEB, 0xEE, 0xEF, 0x6A, 0, 0, 0, 0];
+    let record = parse_data_records(&wire).next().unwrap().unwrap();
+    let metadata = record.value_information().unwrap();
+    assert!(metadata.labels().eq([
+        ValueLabel::DateTime,
+        ValueLabel::DateOfBeginFirst,
+        ValueLabel::DateOfEndFirst,
+        ValueLabel::DateOfBeginLast,
+        ValueLabel::DateOfEndLast,
+        ValueLabel::DateOfBeginFirst,
+    ]));
+}

@@ -931,7 +931,7 @@ fn orthogonal_vife_info(data: u8, combinable_ext: bool) -> VifInfo {
                 units: &[unit!(Increment), unit!(OutputPulseOnChannel1 ^ -1)],
                 ..VifInfo::EMPTY
             },
-            0x2C => units!(unit!(Liter)),
+            0x2C => units!(unit!(Liter ^ -1)),
             0x2D => units!(unit!(Meter ^ -3)),
             0x2E => units!(unit!(Kilogram ^ -1)),
             0x2F => units!(unit!(Kelvin ^ -1)),
@@ -1116,9 +1116,9 @@ fn orthogonal_vife_info(data: u8, combinable_ext: bool) -> VifInfo {
             0x69 => labels!(ValueLabel::LeakageValues),
             0x6D => labels!(ValueLabel::OverflowValues),
             0x6A => labels!(ValueLabel::DateOfBeginFirst),
-            0x6B => labels!(ValueLabel::DateOfBeginLast),
-            0x6E => labels!(ValueLabel::DateOfEndLast),
-            0x6F => labels!(ValueLabel::DateOfEndFirst),
+            0x6B => labels!(ValueLabel::DateOfEndFirst),
+            0x6E => labels!(ValueLabel::DateOfBeginLast),
+            0x6F => labels!(ValueLabel::DateOfEndLast),
             0x70..=0x77 => VifInfo {
                 scale: (data & 0b111) as isize - 6,
                 ..VifInfo::EMPTY
