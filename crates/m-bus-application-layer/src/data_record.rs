@@ -1,7 +1,7 @@
 use super::{
     data_information::{
         read_unsigned_integer, Data, DataFieldCoding, DataInformation, DataInformationBlock,
-        DataType, InverseCompactProfile, SpecialFunctions,
+        DataType, IntegerEncoding, InverseCompactProfile, SpecialFunctions,
     },
     value_information::{ValueInformation, ValueInformationBlock, ValueLabel},
     variable_user_data::DataRecordError,
@@ -70,7 +70,10 @@ impl<'a> DataRecord<'a> {
     pub fn unsigned_integer_value(&self, msb_first: bool) -> Option<u64> {
         let coding = self.data_information()?.data_field_coding;
         let raw = &self.data_record_header.raw_data_record_header;
-        let width = raw.unsigned_integer_width(coding)?;
+        if !raw.uses_unsigned_integers() {
+            return None;
+        }
+        let width = coding.fixed_integer_width()?;
         let payload = self.raw_bytes.get(raw.get_size()..)?;
         read_unsigned_integer(payload, width, msb_first).ok()
     }
@@ -135,23 +138,23 @@ impl<'a> DataRecord<'a> {
                 DataFieldCoding::SpecialFunctions(SpecialFunctions::ManufacturerSpecific),
                 |data_info| data_info.data_field_coding,
             );
-        let unsigned_width = raw_data_record_header.unsigned_integer_width(data_field_coding);
-        let mut data_out =
-            match data_field_coding.parse_with_unsigned_width(rest, msb_first, unsigned_width) {
-                Ok(data_out) => data_out,
-                Err(error) => {
-                    // A record whose contents fail to decode must not cost us the
-                    // records behind it: step over it by its declared length.
-                    if let Some(size) = data_field_coding
-                        .data_size(rest)
-                        .and_then(|size| size.checked_add(header_size))
-                        .filter(|&size| size != 0 && size <= data.len())
-                    {
-                        *consumed = size;
-                    }
-                    return Err(error);
+        let encoding =
+            IntegerEncoding::new(msb_first, raw_data_record_header.uses_unsigned_integers());
+        let mut data_out = match data_field_coding.parse_with_encoding(rest, encoding) {
+            Ok(data_out) => data_out,
+            Err(error) => {
+                // A record whose contents fail to decode must not cost us the
+                // records behind it: step over it by its declared length.
+                if let Some(size) = data_field_coding
+                    .data_size(rest)
+                    .and_then(|size| size.checked_add(header_size))
+                    .filter(|&size| size != 0 && size <= data.len())
+                {
+                    *consumed = size;
                 }
-            };
+                return Err(error);
+            }
+        };
         if let Some(DataType::Text(text)) = data_out.value {
             if processed_data_record_header
                 .value_information
@@ -215,33 +218,27 @@ impl DataRecordHeader<'_> {
 }
 
 impl RawDataRecordHeader<'_> {
-    fn unsigned_integer_width(&self, coding: DataFieldCoding) -> Option<usize> {
-        let block = self.value_information_block.as_ref()?;
+    fn uses_unsigned_integers(&self) -> bool {
+        let Some(block) = self.value_information_block.as_ref() else {
+            return false;
+        };
         if block.value_information.data != 0xFD {
-            return None;
+            return false;
         }
-        let selector = block
-            .value_information_extension
-            .as_ref()?
-            .iter()
-            .next()?
-            .data
-            & 0x7F;
-        if !matches!(
-            selector,
-            0x08..=0x16 | 0x18..=0x19 | 0x1C..=0x1D | 0x20..=0x23 | 0x2B..=0x2F
-                | 0x31..=0x39 | 0x3C..=0x3F | 0x63..=0x64 | 0x66..=0x6B | 0x74..=0x75
-        ) {
-            return None;
-        }
-        match coding {
-            DataFieldCoding::Integer8Bit => Some(1),
-            DataFieldCoding::Integer16Bit => Some(2),
-            DataFieldCoding::Integer24Bit => Some(3),
-            DataFieldCoding::Integer32Bit => Some(4),
-            DataFieldCoding::Integer48Bit => Some(6),
-            DataFieldCoding::Integer64Bit => Some(8),
-            _ => None,
+        let Some(extensions) = block.value_information_extension.as_ref() else {
+            return false;
+        };
+        let mut extensions = extensions.iter();
+        match extensions.next().map(|item| item.data) {
+            Some(0xFD) => extensions
+                .next()
+                .is_some_and(|item| matches!(item.data & 0x7F, 0x02 | 0x03)),
+            Some(selector) => matches!(
+                selector & 0x7F,
+                0x08..=0x16 | 0x18..=0x19 | 0x1C..=0x1D | 0x20..=0x23 | 0x2B..=0x2F
+                    | 0x31..=0x39 | 0x3C..=0x3F | 0x63..=0x64 | 0x66..=0x6B | 0x74..=0x75
+            ),
+            None => false,
         }
     }
 

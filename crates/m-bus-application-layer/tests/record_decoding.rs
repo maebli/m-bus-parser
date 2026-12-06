@@ -626,3 +626,28 @@ fn only_the_listed_main_selectors_choose_type_c() {
         assert_eq!(record.value(), Some(&DataType::Number(-2.0)));
     }
 }
+
+#[test]
+fn nested_remaining_battery_lifetime_uses_type_c_and_keeps_other_payloads() {
+    use m_bus_application_layer::data_information::{DataInformationError, DataType};
+    use m_bus_application_layer::variable_user_data::DataRecordError;
+
+    let wire = [
+        0x01, 0xFD, 0xFD, 0x02, 0xFE, 0x01, 0xFD, 0xFD, 0x83, 0x76, 0xFF, 0x09, 0xFD, 0xFD, 0x03,
+        0xF9, 0x01, 0xFD, 0xFD, 0x3E, 0xFE,
+    ];
+    let mut records = parse_data_records(&wire);
+    let months = records.next().unwrap().unwrap();
+    assert_eq!(months.unsigned_integer_value(false), Some(254));
+    assert_eq!(months.value(), Some(&DataType::Number(254.0)));
+    assert_eq!(
+        records.next().unwrap().unwrap_err(),
+        DataRecordError::DataInformationError(DataInformationError::InvalidValueInformation)
+    );
+    let bcd_years = records.next().unwrap().unwrap();
+    assert_eq!(bcd_years.value(), Some(&DataType::Number(-9.0)));
+    let moisture = records.next().unwrap().unwrap();
+    assert_eq!(moisture.unsigned_integer_value(false), None);
+    assert_eq!(moisture.value(), Some(&DataType::Number(-2.0)));
+    assert_eq!(records.consumed_bytes(), wire.len());
+}

@@ -713,6 +713,24 @@ fn bcd_to_value_floating(
     })
 }
 
+pub(crate) enum IntegerEncoding {
+    SignedLsb,
+    SignedMsb,
+    UnsignedLsb,
+    UnsignedMsb,
+}
+
+impl IntegerEncoding {
+    pub(crate) const fn new(msb_first: bool, unsigned: bool) -> Self {
+        match (msb_first, unsigned) {
+            (false, false) => Self::SignedLsb,
+            (true, false) => Self::SignedMsb,
+            (false, true) => Self::UnsignedLsb,
+            (true, true) => Self::UnsignedMsb,
+        }
+    }
+}
+
 pub(crate) fn read_unsigned_integer(
     payload: &[u8],
     width: usize,
@@ -845,16 +863,40 @@ impl DataFieldCoding {
         input: &'a [u8],
         msb_first: bool,
     ) -> Result<Data<'a>, DataRecordError> {
-        self.parse_with_unsigned_width(input, msb_first, None)
+        self.parse_with_encoding(input, IntegerEncoding::new(msb_first, false))
     }
 
-    pub(crate) fn parse_with_unsigned_width<'a>(
+    pub(crate) fn fixed_integer_width(&self) -> Option<usize> {
+        match self {
+            Self::Integer8Bit => Some(1),
+            Self::Integer16Bit => Some(2),
+            Self::Integer24Bit => Some(3),
+            Self::Integer32Bit => Some(4),
+            Self::Integer48Bit => Some(6),
+            Self::Integer64Bit => Some(8),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn parse_with_encoding<'a>(
         &self,
         input: &'a [u8],
-        msb_first: bool,
-        unsigned_width: Option<usize>,
+        encoding: IntegerEncoding,
     ) -> Result<Data<'a>, DataRecordError> {
-        if let Some(width) = unsigned_width {
+        let msb_first = matches!(
+            encoding,
+            IntegerEncoding::SignedMsb | IntegerEncoding::UnsignedMsb
+        );
+        let unsigned = matches!(
+            encoding,
+            IntegerEncoding::UnsignedLsb | IntegerEncoding::UnsignedMsb
+        );
+        let width = if unsigned {
+            self.fixed_integer_width()
+        } else {
+            None
+        };
+        if let Some(width) = width {
             let value = read_unsigned_integer(input, width, msb_first)?;
             return Ok(Data {
                 value: Some(DataType::Number(value as f64)),
