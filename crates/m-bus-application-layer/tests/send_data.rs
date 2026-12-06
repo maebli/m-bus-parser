@@ -1,6 +1,8 @@
 use m_bus_application_layer::{
     data_information::{DataFieldCoding, DataType, SpecialFunctions},
-    parse_application_layer, DataRecordError, UserDataBlock,
+    parse_application_layer,
+    value_information::ValueLabel,
+    DataRecordError, UserDataBlock,
 };
 
 #[test]
@@ -52,6 +54,33 @@ fn send_data_exposes_readout_selection_records_without_values() {
         records[2].data_information().unwrap().data_field_coding,
         DataFieldCoding::SpecialFunctions(SpecialFunctions::GlobalReadoutRequest)
     );
+}
+
+#[test]
+fn wildcard_readout_is_distinct_from_manufacturer_specific_selection() {
+    let data = [
+        0x51, 0x08, 0x7E, 0x08, 0xFE, 0x3C, 0x08, 0x7F, 0x08, 0xFF, 0x3C,
+    ];
+    let block = parse_application_layer(&data).unwrap();
+    let records = block
+        .data_records()
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let labels: Vec<Vec<_>> = records
+        .iter()
+        .map(|record| record.value_information().unwrap().labels().collect())
+        .collect();
+    assert_eq!(labels[0], [ValueLabel::AnyValueInformationField]);
+    assert_eq!(
+        labels[1],
+        [
+            ValueLabel::AnyValueInformationField,
+            ValueLabel::AccumulationOnlyIfValueIsNegative
+        ]
+    );
+    assert_eq!(labels[2], [ValueLabel::ManufacturerSpecific]);
+    assert_eq!(labels[3], [ValueLabel::ManufacturerSpecific]);
 }
 
 #[test]

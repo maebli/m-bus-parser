@@ -280,10 +280,8 @@ impl From<&ValueInformationField> for ValueInformationCoding {
             // value information is empty, as for the alternate code 0x7B.
             0x7D | 0xFD => Self::MainVIFExtension,
             0xFB => Self::AlternateVIFExtension,
-            0x7E => Self::ManufacturerSpecific,
-            0xFE => Self::ManufacturerSpecific,
-            0x7F => Self::ManufacturerSpecific,
-            0xFF => Self::ManufacturerSpecific,
+            0x7E | 0xFE => Self::AnyValueInformationField,
+            0x7F | 0xFF => Self::ManufacturerSpecific,
         }
     }
 }
@@ -303,6 +301,7 @@ pub enum ValueInformationCoding {
     MainVIFExtension,
     AlternateVIFExtension,
     ManufacturerSpecific,
+    AnyValueInformationField,
 }
 
 impl<'a> ValueInformationBlock<'a> {
@@ -862,6 +861,9 @@ fn head_vif_info(
             }
         }
         ValueInformationCoding::PlainText => labels!(ValueLabel::PlainText),
+        ValueInformationCoding::AnyValueInformationField => {
+            labels!(ValueLabel::AnyValueInformationField)
+        }
         ValueInformationCoding::ManufacturerSpecific => labels!(ValueLabel::ManufacturerSpecific),
     })
 }
@@ -1866,6 +1868,7 @@ pub enum ValueLabel {
     DurationOfTariff,
     PeriodOfTariff,
     TimePointOfDayChange,
+    AnyValueInformationField,
 }
 
 #[cfg(feature = "std")]
