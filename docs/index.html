@@ -4,6 +4,14 @@
 <head>
     <meta charset="utf-8">
     <script type="application/json" id="lean-runs">{}</script>
+    <script type="application/json" id="lean-sources">{
+        "Wired frame structure": "wired/ProductionWiredProof.lean#parse_correct",
+        "Wired checksum": "wired/ProductionWiredChecksumProof.lean#validate_checksum_correct",
+        "Wireless CRC": "wireless/FormatAValidatorCoreProof.lean#compatible_correct",
+        "Outer CI field": "application/SiteCiProof.lean#listed",
+        "Application CI field": "application/SiteCiProof.lean#listed",
+        "CI transmission direction": "application/SiteCiProof.lean#direction"
+    }</script>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="./favicon.ico">
     <title>M-Bus Parser (Wired & Wireless)</title>
@@ -149,6 +157,7 @@
         body.dark-mode .project-links > a { color: #9198a1; border-color: #3d444d; }
         body.dark-mode .project-links > a:hover { color: #4493f8; border-color: #4493f8; }
 
+        .project-links .lean-coverage { background-color: #388bfd1f; }
         .project-links .package-rust { background-color: #d463341f; }
         .project-links .package-python { background-color: #388bfd1f; }
         .project-links .package-javascript { background-color: #d7a90024; }
@@ -1518,6 +1527,7 @@
                 </div>
                 <nav class="project-links" aria-label="Project resources">
                     <a href="./dev/bench/">Benchmarks</a>
+                    <a class="lean-coverage" href="https://github.com/maebli/m-bus-parser/tree/main/verification" target="_blank" rel="noopener noreferrer">Lean coverage · 6 validation rules</a>
                     <a href="https://docs.rs/m-bus-parser" target="_blank" rel="noopener noreferrer">Docs</a>
                     <a href="https://github.com/maebli/m-bus-parser/actions/workflows/rust.yml" target="_blank" rel="noopener noreferrer">Build</a>
                     <a href="https://github.com/maebli/m-bus-parser/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT</a>
@@ -2174,6 +2184,7 @@
             if (report.unchecked) view.querySelector('h3 small').textContent = `${report.unchecked} could not be checked`;
 
             const leanRuns = JSON.parse(document.getElementById('lean-runs').textContent);
+            const leanSources = JSON.parse(document.getElementById('lean-sources').textContent);
             if (leanRuns.summary) {
                 const summary = view.querySelector('.lean-summary');
                 summary.href = leanRuns.summary;
@@ -2219,8 +2230,11 @@
                     citation.className = 'rule-reference reference-column';
                     const references = [];
                     if (finding.source_url) references.push([finding.reference, finding.source_url]);
-                    if (finding.proof && leanRuns[finding.proof]) {
-                        references.push(['Lean run result', leanRuns[finding.proof]]);
+                    if (finding.proof && Object.hasOwn(leanSources, finding.rule)) {
+                        const [file, theorem] = leanSources[finding.rule].split('#');
+                        const source = leanRuns.sources?.[finding.rule]
+                            ?? `https://github.com/maebli/m-bus-parser/blob/main/verification/${file}#:~:text=theorem%20${theorem}`;
+                        references.push(['Lean source', source]);
                     }
                     if (!references.length) continue;
                     const inline = document.createElement('span');
