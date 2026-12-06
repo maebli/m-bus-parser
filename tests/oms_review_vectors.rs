@@ -453,6 +453,8 @@ fn oms_nested_sensor_readings_use_declared_units_and_decimal_scales() {
         ("01FDFD202A", "Luminous intensity", "cd", "42"),
         ("01FDFDA0362A", "Luminous intensity", "cd.s", "42"),
         ("01FDFD232A", "Rainfall", "L.mm-2", "42"),
+        ("01FDFD3A2A", "Distance", "mm", "42"),
+        ("01FDFD3B2A", "Distance", "cm", "42"),
         ("01FDFD242A", "Sound level", "dB(A)", "42"),
         ("01FDFD252A", "Turbidity", "FNU", "42"),
         ("01FDFDA5772A", "Turbidity", "FNU", "420"),

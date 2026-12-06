@@ -1242,7 +1242,8 @@ fn oms_nested_vife_info(code: u8) -> VifInfo {
         0x34 => labels!(SounderDefectCount),
         0x38 => quantity!(BatteryLevel, [unit!(Percent)], 0),
         0x39 => quantity!(SmokeChamberPollution, [unit!(Percent)], 0),
-        0x3A | 0x3B => labels!(Distance),
+        0x3A => quantity!(Distance, [unit!(Millimeter)], 0),
+        0x3B => quantity!(Distance, [unit!(Centimeter)], 0),
         0x40 => labels!(PressureStatus),
         0x41 => labels!(SmokeAlarmStatus),
         0x42 => labels!(CarbonMonoxideAlarmStatus),
@@ -1974,6 +1975,7 @@ pub enum UnitName {
     DecibelAWeighted,
     FormazinNephelometricUnit,
     PH,
+    Centimeter,
 }
 
 #[cfg(feature = "std")]
@@ -2027,6 +2029,7 @@ impl fmt::Display for UnitName {
             UnitName::Lux => write!(f, "lx"),
             UnitName::Candela => write!(f, "cd"),
             UnitName::Millimeter => write!(f, "mm"),
+            UnitName::Centimeter => write!(f, "cm"),
             UnitName::DecibelAWeighted => write!(f, "dB(A)"),
             UnitName::FormazinNephelometricUnit => write!(f, "FNU"),
             UnitName::PH => write!(f, "pH"),

@@ -2978,6 +2978,7 @@ fn ucum_component(unit: &Unit) -> Option<String> {
         UnitName::Lux => "lx",
         UnitName::Candela => "cd",
         UnitName::Millimeter => "mm",
+        UnitName::Centimeter => "cm",
         UnitName::PH => "[pH]",
         _ => return None,
     };
