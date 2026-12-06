@@ -774,7 +774,7 @@ sed -e 's/^import ProductionWiredFieldExtent$$/import FieldExtentOn$(2)/' \
 $(call CHECK_FORMAT_MODULE,$(1),RecordCompleteRunOn$(2))
 endef
 
-define CHECK_ROOT_BCD
+define CHECK_ROOT_BCD_FIELD
 sed 's/^import ProjectedBcd[.]Funs$$/import $(1)/' application/production-bcd/ProductionBcdStepProof.lean > "$(PROOF_DIR)/BcdStepsOn$(2).lean"
 $(call CHECK_FORMAT_MODULE,$(1),BcdStepsOn$(2))
 sed 's/^import ProductionBcdStepProof$$/import BcdStepsOn$(2)/' application/production-bcd/ProductionBcdIteratorProof.lean > "$(PROOF_DIR)/BcdIteratorOn$(2).lean"
@@ -783,6 +783,10 @@ sed 's/^import ProductionBcdIteratorProof$$/import BcdIteratorOn$(2)/' applicati
 $(call CHECK_FORMAT_MODULE,$(1),BcdOrderOn$(2))
 sed 's/^import ProductionBcdOrderedProof$$/import BcdOrderOn$(2)/' application/production-bcd/ProductionBcdFastProof.lean > "$(PROOF_DIR)/BcdFastOn$(2).lean"
 $(call CHECK_FORMAT_MODULE,$(1),BcdFastOn$(2))
+endef
+
+define CHECK_ROOT_BCD
+$(call CHECK_ROOT_BCD_FIELD,$(1),$(2))
 sed -e 's/^import SignedSampleOnWired$$/import SignedSampleOn$(2)/' -e 's/^import BcdFastOnWired$$/import BcdFastOn$(2)/' \
     application/ProductionFixedDecimalRecordProof.lean > "$(PROOF_DIR)/FixedDecimalOn$(2).lean"
 $(CHECK) -R "$(PROOF_DIR)" -o "$(PROOF_DIR)/FixedDecimalOn$(2).olean" "$(PROOF_DIR)/FixedDecimalOn$(2).lean"
@@ -1123,11 +1127,11 @@ WIRED_ROOT_TRANSPORT_PROJECT = --transport-helpers
 endif
 
 define CHECK_WIRED_TYPE_C_MODULES
-sed 's/^import ProductionConsumption$$/import WiredRootAssembly/' application/ProductionRawHeaderProof.lean > "$(PROOF_DIR)/RawHeaderOnTypeC.lean"
-python3 application/project_record_len.py proof-dife "$(PROOF_DIR)/RawHeaderOnTypeC.lean"
-$(call CHECK_FORMAT_MODULE,WiredRootAssembly,RawHeaderOnTypeC)
-sed 's/^import RawHeaderOnIterator$$/import RawHeaderOnTypeC/' application/ProductionDifeLengthProof.lean > "$(PROOF_DIR)/DifeLengthOnTypeC.lean"
-$(call CHECK_FORMAT_MODULE,WiredRootAssembly,DifeLengthOnTypeC)
+sed 's/^import ProductionConsumption$$/import WiredRootAssembly/' application/ProductionRawHeaderProof.lean > "$(PROOF_DIR)/RawHeaderOnFormatMessage.lean"
+python3 application/project_record_len.py proof-dife "$(PROOF_DIR)/RawHeaderOnFormatMessage.lean"
+$(call CHECK_FORMAT_MODULE,WiredRootAssembly,RawHeaderOnFormatMessage)
+sed 's/^import RawHeaderOnIterator$$/import RawHeaderOnFormatMessage/' application/ProductionDifeLengthProof.lean > "$(PROOF_DIR)/DifeLengthOnFormatMessage.lean"
+$(call CHECK_FORMAT_MODULE,WiredRootAssembly,DifeLengthOnFormatMessage)
 sed 's/^import FieldEncoding$$/import WiredRootAssembly/' application/ProductionFieldEncodingProof.lean > "$(PROOF_DIR)/TypeCDispatchOnContext.lean"
 $(call CHECK_FORMAT_MODULE,WiredRootAssembly,TypeCDispatchOnContext)
 sed 's/^import ProductionUnsignedField$$/import WiredRootAssembly/' application/ProductionUnsignedIntegerProof.lean > "$(PROOF_DIR)/TypeCReaderOnContext.lean"
@@ -1136,6 +1140,8 @@ sed 's/^import ProductionTypeCRecord$$/import WiredRootAssembly/' application/Pr
 $(call CHECK_FORMAT_MODULE,WiredRootAssembly,ProductionUnsignedSelectorProof)
 sed 's/^import ProductionTypeCRecord$$/import WiredRootAssembly/' application/ProductionUnsignedContextProof.lean > "$(PROOF_DIR)/ProductionUnsignedContextProof.lean"
 $(call CHECK_FORMAT_MODULE,WiredRootAssembly,ProductionUnsignedContextProof)
+sed 's/^import DifeLengthOnTypeC$$/import DifeLengthOnFormatMessage/' application/ProductionUnsignedAccessorProof.lean > "$(PROOF_DIR)/ProductionUnsignedAccessorProof.lean"
+$(call CHECK_FORMAT_MODULE,WiredRootAssembly,ProductionUnsignedAccessorProof)
 endef
 
 ifeq ($(PRODUCTION_WIRED_TYPE_C),1)
@@ -1154,6 +1160,10 @@ WIRED_TYPE_C_FLAGS = --start-from crate::mbus_data::proof_wired_unsigned_integer
 			--opaque m_bus_application_layer::data_information::proof_unsigned_integer_float \
 			--include 'core::iter::traits::double_ended::DoubleEndedIterator::rfold'
 endif
+
+.PHONY: production-wired-type-c-traversal
+production-wired-type-c-traversal:
+	$(MAKE) production-wired-type-c PRODUCTION_WIRED_TYPE_C_TRAVERSAL=1
 
 .PHONY: production-wired-type-c
 production-wired-type-c:
@@ -1232,7 +1242,8 @@ endif
 	$(CHECK) -Dlinter.style.nameCheck=false -R "$(PROOF_DIR)" -o "$(PROOF_DIR)/WiredRootAssembly.olean" "$(PROOF_DIR)/WiredRootAssembly.lean"
 ifeq ($(PRODUCTION_WIRED_TYPE_C),1)
 	$(call CHECK_WIRED_TYPE_C_MODULES)
-else
+endif
+ifneq ($(PRODUCTION_WIRED_TYPE_C)$(PRODUCTION_WIRED_TYPE_C_TRAVERSAL),1)
 ifneq ($(filter 1,$(PRODUCTION_WIRED_CLOCK) $(PRODUCTION_WIRED_BCD_VALUES)),)
 	sed -e 's/^import FieldDecode$$/import WiredRootAssembly/' -e 's/ WP m_bus_application_layer/ WP m_bus_parser.m_bus_application_layer/' application/CalendarWireValues.lean > "$(PROOF_DIR)/CalendarOnWiredExtent.lean"
 	$(call CHECK_FORMAT_MODULE,WiredRootAssembly,CalendarOnWiredExtent)
@@ -1532,6 +1543,9 @@ ifeq ($(PRODUCTION_WIRED_FIELD_DECODING),1)
 		/^import ProductionFieldExtrasProof$$/ {print "import WiredRecordAssemblyProof"; next} \
 		{ sub(/^open ProductionVifMetadataPath ProductionRecordIterator ProductionMetadataIterator$$/, "open ProductionVifMetadataPath ProductionRecordIterator"); print }' \
 		application/ProductionMarkerRecordProof.lean > "$(PROOF_DIR)/WiredMarkerRecordProof.lean"
+ifeq ($(PRODUCTION_WIRED_TYPE_C_TRAVERSAL),1)
+	python3 application/project_contextual_record_run.py marker "$(PROOF_DIR)/WiredMarkerRecordProof.lean"
+endif
 	$(call CHECK_FORMAT_MODULE,WiredRootAssembly,WiredMarkerRecordProof)
 	$(CHECK) -R application -o "$(PROOF_DIR)/WiredMarkerIteratorProof.olean" application/ProductionMarkerIteratorProof.lean
 	$(CHECK) -R wired wired/ProductionWiredMarkerRecordProof.lean
@@ -1548,6 +1562,9 @@ ifeq ($(PRODUCTION_WIRED_FIELD_DECODING),1)
 	sed 's/^import RecordMetadataIterator$$/import WiredRootAssembly/' application/RecordRelabelProof.lean > "$(PROOF_DIR)/RelabelOnWiredRecords.lean"
 	$(call CHECK_FORMAT_MODULE,WiredRootAssembly,RelabelOnWiredRecords)
 	$(CHECK) -R wired -o "$(PROOF_DIR)/ProductionWiredFieldExtent.olean" wired/ProductionWiredFieldExtent.lean
+ifeq ($(PRODUCTION_WIRED_TYPE_C_TRAVERSAL),1)
+	$(CHECK) -R wired -o "$(PROOF_DIR)/ProductionContextualFieldExtent.olean" wired/ProductionContextualFieldExtent.lean
+endif
 	sed -e 's/^import RecordIteratorRunOnRoot$$/import WiredIteratorRunCore/' \
 	    -e 's/^import RecordIteratorClosureOnRoot$$/import WiredIteratorClosureProof/' \
 	    -e 's/^import RecordAssemblyOnRoot$$/import WiredRecordAssemblyProof/' \
@@ -1555,6 +1572,9 @@ ifeq ($(PRODUCTION_WIRED_FIELD_DECODING),1)
 	    -e 's/^import RecordLabelsOnRootRecords$$/import RecordLabelsOnWiredRecords/' \
 	    -e 's/^import RelabelOnRootRecords$$/import RelabelOnWiredRecords/' \
 	    application/ProductionRecordCompleteRunProof.lean > "$(PROOF_DIR)/RecordCompleteRunOnWired.lean"
+ifeq ($(PRODUCTION_WIRED_TYPE_C_TRAVERSAL),1)
+	python3 application/project_contextual_record_run.py traversal "$(PROOF_DIR)/RecordCompleteRunOnWired.lean"
+endif
 	$(call CHECK_FORMAT_MODULE,WiredRootAssembly,RecordCompleteRunOnWired)
 	$(CHECK) -R wired -o "$(PROOF_DIR)/ProductionWiredCompleteRunProof.olean" wired/ProductionWiredCompleteRunProof.lean
 ifeq ($(PRODUCTION_WIRED_INTEGER_VALUES),1)
@@ -1570,6 +1590,7 @@ ifeq ($(PRODUCTION_WIRED_INTEGER_VALUES),1)
 	$(call CHECK_FORMAT_MODULE,WiredRootAssembly,NarrowOnWiredInteger)
 	sed 's/^import NarrowOnPublicNumeric$$/import NarrowOnWiredInteger/' application/production-integer/ProductionFixedIntegerProof.lean > "$(PROOF_DIR)/FixedOnWiredInteger.lean"
 	$(call CHECK_FORMAT_MODULE,WiredRootAssembly,FixedOnWiredInteger)
+ifneq ($(PRODUCTION_WIRED_TYPE_C_TRAVERSAL),1)
 	sed -e 's/^import IteratorOnMetadata$$/import WiredFullIteratorProof/' -e 's/^import ProcessedOnRecordMetadata$$/import ProcessedOnFormatMessage/' \
 		application/ProductionProcessedRecordProof.lean > "$(PROOF_DIR)/ProcessedOnWiredInteger.lean"
 	$(call CHECK_FORMAT_MODULE,WiredRootAssembly,ProcessedOnWiredInteger)
@@ -1591,9 +1612,14 @@ ifeq ($(PRODUCTION_WIRED_ROOT_TRANSPORT),1)
 endif
 	$(CHECK) -R wired wired/ProductionWiredMixedRecordProof.lean
 endif
+endif
 ifeq ($(PRODUCTION_WIRED_BCD_VALUES),1)
+ifeq ($(PRODUCTION_WIRED_TYPE_C_TRAVERSAL),1)
+	$(call CHECK_ROOT_BCD_FIELD,WiredRootAssembly,Wired)
+else
 	$(call CHECK_ROOT_BCD,WiredRootAssembly,Wired)
 	$(CHECK) -R wired wired/ProductionWiredBcdRecordProof.lean
+endif
 	$(CHECK) -R wired -o "$(PROOF_DIR)/ProductionWiredFixedFieldExtentProof.olean" wired/ProductionWiredFixedFieldExtentProof.lean
 	sed -e 's/^import ProductionBcdFastProof$$/import BcdFastOnWired/' \
 		application/production-bcd/ProductionBcdFloatingProof.lean > "$(PROOF_DIR)/BcdFloatingOnWired.lean"
@@ -1615,6 +1641,9 @@ ifeq ($(PRODUCTION_WIRED_VARIABLE_INTEGER),1)
 endif
 	$(CHECK) -R application -o "$(PROOF_DIR)/ProductionFloatWireProof.olean" application/ProductionFloatWireProof.lean
 	$(CHECK) -R wired -o "$(PROOF_DIR)/ProductionWiredReal32ExtentProof.olean" wired/ProductionWiredReal32ExtentProof.lean
+ifeq ($(PRODUCTION_WIRED_TYPE_C_TRAVERSAL),1)
+	$(CHECK) -R wired -o "$(PROOF_DIR)/ProductionWiredTotalTraversalProof.olean" wired/ProductionWiredTotalTraversalProof.lean
+else
 	$(CHECK) -R wired -o "$(PROOF_DIR)/ProductionWiredReal32RecordProof.olean" wired/ProductionWiredReal32RecordProof.lean
 ifeq ($(PRODUCTION_WIRED_ROOT_TRANSPORT),1)
 	$(CHECK) -R wired wired/ProductionWiredTransportReal32Proof.lean
@@ -1693,6 +1722,7 @@ endif
 	$(CHECK) -R application -o "$(PROOF_DIR)/OmsAlternateQuantityRows.olean" application/OmsAlternateQuantityRows.lean
 ifeq ($(PRODUCTION_WIRED_CLOCK)$(PRODUCTION_WIRED_MESSAGE_TOTAL)$(PRODUCTION_WIRED_NESTED_ELL),111)
 	$(CHECK) -R wired -o "$(PROOF_DIR)/ProductionWiredParseAndTraverseProof.olean" wired/ProductionWiredParseAndTraverseProof.lean
+endif
 endif
 endif
 endif
@@ -4080,4 +4110,5 @@ production-record-type-c: trusted-rust-std-model integer-wire-math
 	sed 's/^import RawHeaderOnIterator$$/import RawHeaderOnTypeC/' application/ProductionDifeLengthProof.lean > "$(PROOF_DIR)/DifeLengthOnTypeC.lean"
 	$(CHECK) -R "$(PROOF_DIR)" -o "$(PROOF_DIR)/RawHeaderOnTypeC.olean" "$(PROOF_DIR)/RawHeaderOnTypeC.lean"
 	$(CHECK) -R "$(PROOF_DIR)" -o "$(PROOF_DIR)/DifeLengthOnTypeC.olean" "$(PROOF_DIR)/DifeLengthOnTypeC.lean"
-	$(CHECK) -R application application/ProductionUnsignedContextProof.lean
+	$(CHECK) -R application -o "$(PROOF_DIR)/ProductionUnsignedContextProof.olean" application/ProductionUnsignedContextProof.lean
+	$(CHECK) -R application application/ProductionUnsignedAccessorProof.lean
