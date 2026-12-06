@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-06
+
+### Added
+
+- `FormatAFrame::new_strict` validates the declared wireless Format A length,
+  the presence of the CI byte, and the CRC of each block.
+- Wired and wireless parsers expose `parse_strict_afl` for stricter
+  Authentication and Fragmentation Layer checks. The compatible entry points
+  remain available.
+- `DataRecord::unsigned_integer_value` returns exact unsigned values for
+  supported fixed-width Type C records, including battery lifetime fields.
+- `DeviceType::oms_type` exposes OMS device identities. Wireless parsing can
+  also report detailed errors for packed identification fields.
+
+### Fixed
+
+- Wired long frames require the repeated start marker. Wireless frames whose
+  length byte is `0xE5` are distinguished from a single-byte wired acknowledgement.
+- Plaintext ELL II frames dispatch their inner CI. Encrypted transport data is
+  withheld from record decoding until it can be decrypted.
+- Record decoding preserves signed integer values, Mode 2 text order and Type J
+  record boundaries. Data information extensions are limited to ten bytes.
+- Corrected calendar fields, tariff and transmission timing, wildcard readout
+  selection, per-litre unit exponents and first/last period date qualifiers.
+  Gen5 sensor distance selectors now report millimetres and centimetres.
+- Wireless device-type handling applies the Techem-specific interpretation only
+  to Techem frames. OMS validation reports incompatible meter tags and reserved
+  identities as failures.
+
+## [0.8.0] - 2026-12-02
+
 ### Fixed
 
 - Monthly inverse compact profiles with signed BCD differences now show the

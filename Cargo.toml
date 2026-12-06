@@ -1,6 +1,6 @@
 [package]
 name = "m-bus-parser"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2021"
 description = "A library for parsing M-Bus frames"
 license = "MIT"
@@ -58,9 +58,9 @@ codegen-units = 1 # Reduce codegen units to improve optimizations
 opt-level = "s"
 
 [dependencies]
-m-bus-oms-rules = { version = "0.8.0", path = "crates/m-bus-oms-rules", optional = true }
+m-bus-oms-rules = { version = "0.9.0", path = "crates/m-bus-oms-rules", optional = true }
 crc16 = { version = "0.4", optional = true }
-m-bus-manufacturer = { version = "0.8.0", path = "crates/m-bus-manufacturer", optional = true }
+m-bus-manufacturer = { version = "0.9.0", path = "crates/m-bus-manufacturer", optional = true }
 zeroize = { version = "1.9", optional = true, default-features = false, features = ["alloc"] }
 prettytable-rs = { version = "^0.10", optional = true }
 serde_json = { version = "1.0.138", optional = true }
@@ -69,10 +69,10 @@ serde = { version = "1.0", features = ["derive"], optional = true }
 unicode-width = { version = "0.2", optional = true }
 bitflags = "2.8.0"
 defmt = { version = "1.0.1", optional = true }
-wired-mbus-link-layer = { version = "0.8.0", path = "crates/wired-mbus-link-layer" }
-wireless-mbus-link-layer = { version = "0.8.0", path = "crates/wireless-mbus-link-layer" }
-m-bus-core = { version = "0.8.0", path = "crates/m-bus-core" }
-m-bus-application-layer = { version = "0.8.0", path = "crates/m-bus-application-layer" }
+wired-mbus-link-layer = { version = "0.9.0", path = "crates/wired-mbus-link-layer" }
+wireless-mbus-link-layer = { version = "0.9.0", path = "crates/wireless-mbus-link-layer" }
+m-bus-core = { version = "0.9.0", path = "crates/m-bus-core" }
+m-bus-application-layer = { version = "0.9.0", path = "crates/m-bus-application-layer" }
 aes-kw = { version = "0.3.1", default-features = false, optional = true, features = ["zeroize"] }
 
 [workspace]
