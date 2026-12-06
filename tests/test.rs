@@ -521,9 +521,12 @@ fn error_frames_have_explicit_outcomes() {
                             DataInformationError::InvalidValueInformation,
                         )),
                     ),
-                    // Unlike libmbus, the borrowed DIFE representation accepts
-                    // this extended chain. Pin its decoded result below.
-                    "too_many_dife" => (3, None),
+                    "too_many_dife" => (
+                        2,
+                        Some(DataRecordError::DataInformationError(
+                            DataInformationError::DataTooLong,
+                        )),
+                    ),
                     _ => panic!("{name}: missing error-fixture expectation"),
                 };
                 for index in 0..count {
@@ -540,12 +543,6 @@ fn error_frames_have_explicit_outcomes() {
                         Some(&DataType::Number(values[index])),
                         "{name}: record {index}"
                     );
-                    if name == "too_many_dife" && index == 2 {
-                        let info = record.data_information().unwrap();
-                        assert_eq!(info.storage_number, 1_612_617_054_070);
-                        assert_eq!(info.tariff, 2_097_152);
-                        assert_eq!(info.device, 1024);
-                    }
                 }
                 if let Some(error) = error {
                     assert_eq!(records.next(), Some(Err(error)), "{name}");

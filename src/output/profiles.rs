@@ -6,9 +6,17 @@ use crate::user_data::{data_information::DataType, DataRecord};
 #[derive(Default)]
 pub(crate) struct ProfileHistory<'a> {
     bases: HashMap<(u8, &'a [u8]), i128>,
+    msb_first: bool,
 }
 
 impl<'a> ProfileHistory<'a> {
+    pub(crate) fn new(msb_first: bool) -> Self {
+        Self {
+            msb_first,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn observe(&mut self, record: &DataRecord<'a>) -> Option<ValueOutput> {
         let header = record
             .raw_bytes
@@ -17,7 +25,8 @@ impl<'a> ProfileHistory<'a> {
         let register = dif & 0xf0;
         match record.value()? {
             DataType::Number(number) if record.data_information()?.storage_number != 0 => {
-                if let Some(value) = exact_significand(record, *number).and_then(|n| n.parse().ok())
+                if let Some(value) =
+                    exact_significand(record, *number, self.msb_first).and_then(|n| n.parse().ok())
                 {
                     self.bases.insert((register, fields), value);
                 } else {

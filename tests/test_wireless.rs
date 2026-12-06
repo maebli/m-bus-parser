@@ -276,7 +276,7 @@ mod tests {
             match mbus_data.user_data {
                 Some(UserDataBlock::VariableDataStructureWithShortTplHeader {
                     short_tpl_header,
-                    variable_data_block: _,
+                    variable_data_block,
                     ..
                 }) => {
                     assert_eq!(
@@ -325,13 +325,16 @@ mod tests {
                     );
 
                     if !test_vector.expected.data_records.is_empty() {
-                        let data_records: Vec<_> = mbus_data
-                            .data_records
-                            .as_ref()
-                            .expect("Expected data records but found none")
-                            .clone()
-                            .flatten()
-                            .collect();
+                        let records = if short_tpl_header.is_encrypted() {
+                            assert!(mbus_data.data_records.is_none());
+                            variable_data_block.starts_with(&[0x2f, 0x2f]).then(|| {
+                                m_bus_parser::user_data::parse_data_records(variable_data_block)
+                            })
+                        } else {
+                            Some(mbus_data.data_records.unwrap())
+                        };
+                        let data_records: Vec<_> =
+                            records.into_iter().flatten().flatten().collect();
 
                         for (record_index, (parsed_record, _expected_record)) in data_records
                             .iter()
@@ -346,7 +349,7 @@ mod tests {
                 }
                 Some(UserDataBlock::VariableDataStructureWithLongTplHeader {
                     long_tpl_header,
-                    variable_data_block: _,
+                    variable_data_block,
                     ..
                 }) => {
                     assert_eq!(
@@ -394,13 +397,19 @@ mod tests {
                         index + 1
                     );
                     if !test_vector.expected.data_records.is_empty() {
-                        let data_records: Vec<_> = mbus_data
-                            .data_records
-                            .as_ref()
-                            .expect("Expected data records but found none")
-                            .clone()
-                            .flatten()
-                            .collect();
+                        let records = if long_tpl_header.is_encrypted() {
+                            assert!(mbus_data.data_records.is_none());
+                            variable_data_block.starts_with(&[0x2f, 0x2f]).then(|| {
+                                m_bus_parser::user_data::parse_data_records_with_header(
+                                    variable_data_block,
+                                    &long_tpl_header,
+                                )
+                            })
+                        } else {
+                            Some(mbus_data.data_records.unwrap())
+                        };
+                        let data_records: Vec<_> =
+                            records.into_iter().flatten().flatten().collect();
 
                         // Note: Skipping exact count check as some test vectors may have incomplete expected data
                         // assert_eq!(
@@ -450,5 +459,133 @@ mod tests {
                 skipped
             );
         }
+    }
+}
+
+#[test]
+fn wireless_device_type_depends_on_techem_address_and_proprietary_ci() {
+    for (manufacturer, medium, ci, expected) in [
+        (
+            [0x72, 0x04],
+            0x37,
+            0xA0,
+            DeviceType::RadioConverterMeterSide,
+        ),
+        (
+            [0x72, 0x84],
+            0x37,
+            0xAF,
+            DeviceType::RadioConverterMeterSide,
+        ),
+        ([0x68, 0x50], 0x80, 0xA0, DeviceType::HeatCostAllocator),
+        ([0x68, 0xD0], 0x62, 0xAF, DeviceType::WarmWaterMeter),
+        (
+            [0x68, 0x50],
+            0x37,
+            0x9F,
+            DeviceType::RadioConverterMeterSide,
+        ),
+        (
+            [0x68, 0xD0],
+            0x37,
+            0xB0,
+            DeviceType::RadioConverterMeterSide,
+        ),
+    ] {
+        let [manufacturer_low, manufacturer_high] = manufacturer;
+        let header = [
+            10,
+            0x44,
+            manufacturer_low,
+            manufacturer_high,
+            0x78,
+            0x56,
+            0x34,
+            0x12,
+            0x10,
+            medium,
+        ];
+        let logical = [header.as_slice(), &[ci]].concat();
+        let compatible = MbusData::<WirelessFrame>::try_from(logical.as_slice()).unwrap();
+
+        let raw = [
+            header.as_slice(),
+            &wireless_mbus_link_layer::crc16_en13757(&header).to_be_bytes(),
+            &[ci],
+            &wireless_mbus_link_layer::crc16_en13757(&[ci]).to_be_bytes(),
+        ]
+        .concat();
+        let strict = m_bus_parser::FormatAFrame::new_strict(&raw).unwrap();
+        let normalized: Vec<_> = strict.bytes().collect();
+        let strict = MbusData::<WirelessFrame>::from_crc_free(&normalized).unwrap();
+        assert_eq!(
+            [
+                compatible.frame.manufacturer_id.device_type,
+                strict.frame.manufacturer_id.device_type
+            ],
+            [expected; 2]
+        );
+        assert_eq!(
+            [
+                compatible.frame.manufacturer_id.is_unique_globally,
+                strict.frame.manufacturer_id.is_unique_globally
+            ],
+            [manufacturer_high < 0x80; 2]
+        );
+    }
+}
+
+#[test]
+fn wireless_device_types_expose_oms_assignments_without_changing_wire_codes() {
+    use m_bus_parser::OmsDeviceType;
+
+    for (code, legacy, oms) in [
+        (
+            0x1D,
+            DeviceType::ReservedSensor(0x1D),
+            OmsDeviceType::CarbonMonoxideAlarm,
+        ),
+        (
+            0x1E,
+            DeviceType::ReservedSensor(0x1E),
+            OmsDeviceType::HeatAlarm,
+        ),
+        (
+            0x1F,
+            DeviceType::ReservedSensor(0x1F),
+            OmsDeviceType::SensorDevice,
+        ),
+        (
+            0x30,
+            DeviceType::ServiceTool,
+            OmsDeviceType::ReservedSystem(0x30),
+        ),
+        (
+            0x34,
+            DeviceType::ReservedSystem(0x34),
+            OmsDeviceType::ReservedSystem(0x34),
+        ),
+        (
+            0x37,
+            DeviceType::RadioConverterMeterSide,
+            OmsDeviceType::Base(DeviceType::RadioConverterMeterSide),
+        ),
+    ] {
+        let bytes = [
+            10, 0x44, 0x72, 0x04, 0x78, 0x56, 0x34, 0x12, 0x10, code, 0x78,
+        ];
+        let frame = MbusData::<WirelessFrame>::from_crc_free(&bytes)
+            .unwrap()
+            .frame;
+        assert_eq!(frame.manufacturer_id.device_type, legacy);
+        assert_eq!(frame.manufacturer_id.device_type.oms_type(), oms);
+        assert_eq!(u8::from(frame.manufacturer_id.device_type), code);
+        assert_eq!(u8::from(oms), code);
+    }
+
+    for code in 0..=u8::MAX {
+        let device = DeviceType::from(code);
+        assert_eq!(u8::from(device), code);
+        assert_eq!(u8::from(device.oms_type()), code);
     }
 }

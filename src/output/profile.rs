@@ -28,27 +28,38 @@ fn same_register(a: &user_data::DataRecord<'_>, b: &user_data::DataRecord<'_>) -
         && av.labels().filter(|v| !profile_label(v)).eq(bv.labels())
 }
 
-fn integer(bytes: &[u8], signed: bool) -> i128 {
-    let fill = if signed && bytes.last().is_some_and(|b| b & 0x80 != 0) {
+fn integer(bytes: &[u8], signed: bool, msb_first: bool) -> i128 {
+    let sign_byte = if msb_first {
+        bytes.first()
+    } else {
+        bytes.last()
+    };
+    let fill = if signed && sign_byte.is_some_and(|byte| byte & 0x80 != 0) {
         -1
     } else {
         0
     };
-    bytes
-        .iter()
-        .rev()
-        .fold(fill, |value, byte| (value << 8) | i128::from(*byte))
+    let append = |value, byte: &u8| (value << 8) + i128::from(*byte);
+    if msb_first {
+        bytes.iter().fold(fill, append)
+    } else {
+        bytes.iter().rev().fold(fill, append)
+    }
+}
+
+fn binary_element(bytes: &[u8], signed: bool, msb_first: bool) -> Option<i128> {
+    let value = integer(bytes, signed, msb_first);
+    let invalid = if signed {
+        -(1i128 << (bytes.len() * 8 - 1))
+    } else {
+        (1i128 << (bytes.len() * 8)) - 1
+    };
+    (value != invalid).then_some(value)
 }
 
 fn element(bytes: &[u8], bcd: bool, signed: bool) -> Option<i128> {
     if !bcd {
-        let value = integer(bytes, signed);
-        let invalid = if signed {
-            -(1i128 << (bytes.len() * 8 - 1))
-        } else {
-            (1i128 << (bytes.len() * 8)) - 1
-        };
-        return (value != invalid).then_some(value);
+        return binary_element(bytes, signed, false);
     }
     let mut nibbles = bytes
         .iter()
@@ -112,7 +123,10 @@ impl ProfileNumber {
     }
 }
 
-fn base_number(record: &user_data::DataRecord<'_>) -> Option<ProfileNumber> {
+fn base_number(record: &user_data::DataRecord<'_>, msb_first: bool) -> Option<ProfileNumber> {
+    if let Some(value) = record.unsigned_integer_value(msb_first) {
+        return Some(ProfileNumber::Integer(i128::from(value)));
+    }
     let value = match record.value()? {
         DataType::Number(number) | DataType::LossyNumber(number) => *number,
         _ => return None,
@@ -128,17 +142,22 @@ fn base_number(record: &user_data::DataRecord<'_>) -> Option<ProfileNumber> {
         | DataFieldCoding::Integer32Bit
         | DataFieldCoding::Integer48Bit
         | DataFieldCoding::Integer64Bit => {
-            return element(bytes, false, true).map(ProfileNumber::Integer)
+            return binary_element(bytes, true, msb_first).map(ProfileNumber::Integer)
         }
         DataFieldCoding::VariableLength if matches!(bytes.first(), Some(0xe0..=0xf6)) => {
-            let (last, lower) = bytes.get(1..)?.split_last()?;
-            if *last == 0x80 && lower.iter().all(|byte| *byte == 0) {
+            let value = bytes.get(1..)?;
+            let (sign_byte, lower) = if msb_first {
+                value.split_first()?
+            } else {
+                value.split_last()?
+            };
+            if *sign_byte == 0x80 && lower.iter().all(|byte| *byte == 0) {
                 return None;
             }
         }
         _ => {}
     }
-    exact_significand(record, value)?
+    exact_significand(record, value, msb_first)?
         .parse()
         .ok()
         .map(ProfileNumber::Integer)
@@ -184,7 +203,7 @@ fn element_layout(
 
 pub(super) fn decode<'a>(
     record: &user_data::DataRecord<'a>,
-    bases: &[&[u8]],
+    bases: &[user_data::DataRecords<'a>],
     history: &mut super::profiles::ProfileHistory<'a>,
 ) -> Result<Option<ValueOutput>, &'static str> {
     let history_value = history.observe(record);
@@ -226,13 +245,14 @@ pub(super) fn decode<'a>(
     let mode = control >> 6;
     let mut current = None;
     if mode != 0 && !data.is_empty() {
-        let base = bases
+        let (base, msb_first) = bases
             .iter()
             .rev()
-            .filter_map(|bytes| user_data::DataRecord::try_from(*bytes).ok())
-            .find(|base| same_register(record, base))
+            .filter_map(|cursor| Some((cursor.clone().next()?.ok()?, cursor.msb_first())))
+            .find(|(base, _)| same_register(record, base))
             .ok_or("compact profile requires a matching base reading")?;
-        current = Some(base_number(&base).ok_or("invalid compact profile base reading")?);
+        current =
+            Some(base_number(&base, msb_first).ok_or("invalid compact profile base reading")?);
     }
     let mut samples = Vec::new();
     for bytes in data.chunks_exact(width) {
@@ -285,7 +305,7 @@ pub(super) fn time_point(record: &user_data::DataRecord<'_>) -> Option<ValueOutp
         return None;
     }
     let (flags, value) = data.split_last()?;
-    let ticks = integer(value, true);
+    let ticks = integer(value, true, false);
     let zone = (flags << 3) as i8 >> 3;
     let resolution = match (flags >> 5) & 3 {
         0 => (2, 1),

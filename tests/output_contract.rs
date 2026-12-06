@@ -231,3 +231,73 @@ fn a_single_wired_packet_decodes_like_a_standalone_frame() {
     );
     assert!(m_bus_parser::decode_fragment_frames(&[], &options).is_err());
 }
+
+#[test]
+fn a_complete_wireless_frame_with_length_e5_is_not_a_wired_ack() {
+    use m_bus_parser::annotate::{annotate_frame, SegmentKind};
+    use m_bus_parser::{decode_bytes, render_bytes, WiredFrame};
+    use wireless_mbus_link_layer::crc16_en13757;
+
+    let mut wireless = vec![
+        0xE5, 0x44, 0x93, 0x15, 0x78, 0x56, 0x34, 0x12, 0x33, 0x03, 0x78, 0x01, 0x13, 0x2A,
+    ];
+    wireless.resize(0xE6, 0x2F);
+
+    let mut format_a = Vec::new();
+    let (header, payload) = wireless.split_at(10);
+    for block in std::iter::once(header).chain(payload.chunks(16)) {
+        format_a.extend_from_slice(block);
+        format_a.extend(crc16_en13757(block).to_be_bytes());
+    }
+
+    for frame in [&wireless, &format_a] {
+        let decoded = decode_bytes(frame, &DecodeOptions::default()).unwrap();
+        assert_eq!(decoded.protocol, "wireless");
+        assert_eq!(decoded.records.len(), 1);
+
+        let annotation = annotate_frame(frame).unwrap();
+        assert_eq!(annotation.first().unwrap().kind, SegmentKind::LField);
+        assert_eq!(annotation.last().unwrap().end, frame.len());
+
+        let xml = render_bytes(frame, OutputFormat::Xml, &RenderOptions::default()).unwrap();
+        assert!(xml.contains("<Id>12345678</Id>"));
+        assert!(xml.contains("<DataRecord id=\"0\">"));
+    }
+
+    assert!(matches!(
+        WiredFrame::try_from(wireless.as_slice()),
+        Ok(WiredFrame::SingleCharacter { character: 0xE5 })
+    ));
+    let ack = decode_bytes(&[0xE5], &DecodeOptions::default()).unwrap();
+    assert_eq!(ack.protocol, "wired");
+    assert_eq!(ack.frame.kind, "single_character");
+    let annotation = annotate_frame(&[0xE5]).unwrap();
+    assert_eq!(annotation.first().unwrap().kind, SegmentKind::StartByte);
+    assert_eq!(annotation.last().unwrap().end, 1);
+}
+
+#[test]
+fn a_wired_ack_still_starts_a_wired_capture_stream() {
+    use m_bus_parser::{output::FragmentOutput, render_bytes};
+
+    let capture = [0xE5, 0x10, 0x40, 0x01, 0x41, 0x16];
+    let decoded = m_bus_parser::decode_capture_bytes(&capture, &DecodeOptions::default()).unwrap();
+    assert!(matches!(
+        &decoded,
+        FragmentOutput::Multiple(frames)
+            if frames.iter().map(|frame| frame.frame.kind.as_str()).eq(["single_character", "short"])
+    ));
+    let options = RenderOptions::default();
+    let json = render_bytes(&capture, OutputFormat::Json, &options).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&json).unwrap(),
+        serde_json::to_value(decoded).unwrap()
+    );
+
+    let (ack, short) = capture.split_at(1);
+    let annotated = render_bytes(&capture, OutputFormat::AnnotatedText, &options).unwrap();
+    let ack = render_bytes(ack, OutputFormat::AnnotatedText, &options).unwrap();
+    let short = render_bytes(short, OutputFormat::AnnotatedText, &options).unwrap();
+    assert!(annotated.starts_with(&ack));
+    assert!(annotated.ends_with(&short));
+}

@@ -4,9 +4,8 @@
 //! (https://github.com/rscada/libmbus) byte for byte, so the parser can be
 //! diffed against the reference `.norm.xml` files in `tests/rscada`.
 
-use crate::mbus_data::MbusData;
-use crate::user_data;
-use wired_mbus_link_layer as frames;
+use crate::mbus_data::{normalized_wireless_frame, MbusData};
+use crate::user_data::{self, data_information::DataType};
 use wireless_mbus_link_layer as wireless;
 
 const XML_PROCESSING_INSTRUCTION: &str = "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n";
@@ -14,19 +13,33 @@ const XML_PROCESSING_INSTRUCTION: &str = "<?xml version=\"1.0\" encoding=\"ISO-8
 /// Render a raw wired frame in the byte-compatible libmbus vocabulary, or a
 /// wireless frame in the same documented project vocabulary.
 pub(crate) fn render_from_bytes(data: &[u8], key: Option<&[u8; 16]>) -> Result<String, String> {
-    if let Ok(parsed) = MbusData::<frames::WiredFrame>::try_from(data) {
+    if let Ok(parsed) = MbusData::from_complete_wired(data) {
         return match &parsed.user_data {
             Some(user_data::UserDataBlock::VariableDataStructureWithLongTplHeader {
                 long_tpl_header,
+                variable_data_block,
                 ..
             }) => {
-                // Keep the established wired byte stream when no key is
-                // requested, including meters whose configuration bits claim
-                // encryption while their records remain parseable.
                 if key.is_none() {
+                    let short = &long_tpl_header.short_tpl_header;
+                    let legacy_signature = matches!(short.control_information, 0x72 | 0x76)
+                        && matches!(
+                            short.configuration_field.security_mode(),
+                            m_bus_core::SecurityMode::Reserved6
+                                | m_bus_core::SecurityMode::Reserved11
+                                | m_bus_core::SecurityMode::Reserved12
+                                | m_bus_core::SecurityMode::Reserved14
+                                | m_bus_core::SecurityMode::ReservedHigher(_)
+                        );
+                    let legacy_records = legacy_signature.then(|| {
+                        user_data::parse_data_records_with_header(
+                            variable_data_block,
+                            long_tpl_header,
+                        )
+                    });
                     Ok(render_variable(
                         long_tpl_header,
-                        parsed.data_records.as_ref(),
+                        parsed.data_records.as_ref().or(legacy_records.as_ref()),
                     ))
                 } else {
                     render_with_optional_decryption(
@@ -61,9 +74,9 @@ pub(crate) fn render_from_bytes(data: &[u8], key: Option<&[u8; 16]>) -> Result<S
     }
 
     let mut crc_buffer = [0u8; 512];
-    let normalized = wireless::strip_format_a_crcs(data, &mut crc_buffer).unwrap_or(data);
-    let parsed = MbusData::<wireless::WirelessFrame>::try_from(normalized)
+    let (_, frame) = normalized_wireless_frame(data, &mut crc_buffer)
         .map_err(|error| format!("could not parse data as wired or wireless M-Bus: {error:?}"))?;
+    let parsed = MbusData::from_wireless_frame(frame);
     render_wireless(&parsed, key)
 }
 
@@ -92,13 +105,7 @@ fn render_wireless(
             short_tpl_header,
             ..
         }) => {
-            let synthetic = extended_link_layer
-                .as_ref()
-                .is_some_and(|ell| ell.encryption.is_some())
-                && matches!(
-                    short_tpl_header.configuration_field.security_mode(),
-                    m_bus_core::SecurityMode::NoEncryption
-                );
+            let synthetic = short_tpl_header.control_information == 0x8d;
             let access = if synthetic {
                 extended_link_layer.as_ref().map(|ell| ell.access_number)
             } else {
@@ -227,19 +234,10 @@ fn render_wireless_with_optional_decryption(
     signature: Option<u16>,
     key: Option<&[u8; 16]>,
 ) -> Result<String, String> {
-    let encrypted = match &parsed.user_data {
-        Some(user_data::UserDataBlock::VariableDataStructureWithShortTplHeader {
-            extended_link_layer,
-            short_tpl_header,
-            ..
-        }) => {
-            extended_link_layer
-                .as_ref()
-                .is_some_and(|ell| ell.encryption.is_some())
-                || short_tpl_header.is_encrypted()
-        }
-        _ => false,
-    };
+    let encrypted = parsed
+        .user_data
+        .as_ref()
+        .is_some_and(|block| block.is_encrypted() == Some(true));
     if !encrypted {
         return Ok(render_wireless_variable(
             &parsed.frame.manufacturer_id,
@@ -470,10 +468,11 @@ struct NormalizedRecord {
 
 fn append_variable_records(out: &mut String, records: Option<&user_data::DataRecords>) {
     let Some(records) = records else { return };
-    let mut history = crate::output::profiles::ProfileHistory::default();
+    let msb_first = records.msb_first();
+    let mut history = crate::output::profiles::ProfileHistory::new(msb_first);
     for (index, record) in records.clone().flatten().enumerate() {
         let profile = history.observe(&record);
-        out.push_str(&render_variable_record(index, &record, profile));
+        out.push_str(&render_variable_record(index, &record, profile, msb_first));
     }
 }
 
@@ -481,9 +480,10 @@ fn render_variable_record(
     index: usize,
     record: &user_data::data_record::DataRecord,
     profile: Option<crate::output::ValueOutput>,
+    msb_first: bool,
 ) -> String {
     let mut out = format!("    <DataRecord id=\"{}\">\n", index);
-    if let Some(normalized) = normalize_record(record, profile) {
+    if let Some(normalized) = normalize_record(record, profile, msb_first) {
         out.push_str(&format!(
             "        <Function>{}</Function>\n",
             xml_encode(&normalized.function)
@@ -520,6 +520,7 @@ fn render_variable_record(
 fn normalize_record(
     record: &user_data::data_record::DataRecord,
     profile: Option<crate::output::ValueOutput>,
+    msb_first: bool,
 ) -> Option<NormalizedRecord> {
     let dib = &record
         .data_record_header
@@ -578,19 +579,37 @@ fn normalize_record(
         .and_then(|chars| chars.as_ascii_str())
         .map(|text| text.chars().rev().collect());
 
-    let value = match profile.and_then(|profile| profile.value) {
-        Some(value) => DecodedValue::Str(value.to_string()),
-        None => variable_value_decode(dif, vif, vifes.first().copied(), data).ok()?,
-    };
-
-    let (unit, quantity, normalized_value) = match value {
-        DecodedValue::Real(raw) => {
-            let (unit, scaled, quantity) = vib_unit_normalize(vif, &vifes, &custom_vif, raw)?;
-            (unit, quantity, DecodedValue::Real(scaled))
-        }
-        DecodedValue::Str(text) => {
-            let (unit, _, quantity) = vib_unit_normalize(vif, &vifes, &custom_vif, 0.0)?;
-            (unit, quantity, DecodedValue::Str(text))
+    let (unit, quantity, normalized_value) = if let Some(value) =
+        profile.and_then(|profile| profile.value)
+    {
+        let (unit, _, quantity) = vib_unit_normalize(vif, &vifes, &custom_vif, 0.0)?;
+        (unit, quantity, DecodedValue::Str(value.to_string()))
+    } else if let Some(value) = record.unsigned_integer_value(msb_first) {
+        let (unit, factor, quantity) = vib_unit_normalize(vif, &vifes, &custom_vif, 1.0)?;
+        let value = if factor.fract() == 0.0 && (0.0..=u64::MAX as f64).contains(&factor) {
+            DecodedValue::Str(format!("{}.000000", u128::from(value) * factor as u128))
+        } else {
+            DecodedValue::Real(value as f64 * factor)
+        };
+        (unit, quantity, value)
+    } else {
+        let decoded =
+            variable_value_decode(dif, vif, vifes.first().copied(), data, msb_first).ok()?;
+        let value = match (msb_first, decoded, record.value()) {
+            (true, DecodedValue::Real(_), Some(DataType::Number(value))) => {
+                DecodedValue::Real(*value)
+            }
+            (_, decoded, _) => decoded,
+        };
+        match value {
+            DecodedValue::Real(raw) => {
+                let (unit, scaled, quantity) = vib_unit_normalize(vif, &vifes, &custom_vif, raw)?;
+                (unit, quantity, DecodedValue::Real(scaled))
+            }
+            DecodedValue::Str(text) => {
+                let (unit, _, quantity) = vib_unit_normalize(vif, &vifes, &custom_vif, 0.0)?;
+                (unit, quantity, DecodedValue::Str(text))
+            }
         }
     };
 
@@ -648,6 +667,7 @@ fn variable_value_decode(
     vif_raw: u8,
     vife0: Option<u8>,
     data: &[u8],
+    msb_first: bool,
 ) -> Result<DecodedValue, ()> {
     let vif = vif_raw & 0x7F;
     let vife = vife0.map(|v| v & 0x7F);
@@ -702,7 +722,7 @@ fn variable_value_decode(
             let lvar = *data.first().ok_or(())?;
             let tail = data.get(1..).ok_or(())?;
             if lvar <= 0xBF {
-                Ok(DecodedValue::Str(str_decode(tail)))
+                Ok(DecodedValue::Str(str_decode(tail, msb_first)))
             } else {
                 Ok(DecodedValue::Str(bin_decode(tail)))
             }
@@ -744,8 +764,10 @@ fn bcd_decode(bytes: &[u8]) -> f64 {
     value as f64
 }
 
-/// Reversed ASCII string decode (`mbus_data_str_decode`).
-fn str_decode(bytes: &[u8]) -> String {
+fn str_decode(bytes: &[u8], msb_first: bool) -> String {
+    if msb_first {
+        return String::from_utf8_lossy(bytes).into_owned();
+    }
     let reversed: Vec<u8> = bytes.iter().rev().copied().collect();
     String::from_utf8_lossy(&reversed).into_owned()
 }

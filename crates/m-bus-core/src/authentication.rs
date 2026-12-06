@@ -14,6 +14,16 @@ pub struct AuthenticationHeader<'a> {
 }
 
 impl<'a> AuthenticationHeader<'a> {
+    pub fn parse_strict(data: &'a [u8]) -> Result<Self, ApplicationLayerError> {
+        let header = Self::parse(data)?;
+        if header.message_length.is_some() {
+            return Err(ApplicationLayerError::InvalidPayload {
+                field: "AFL message length",
+            });
+        }
+        Ok(header)
+    }
+
     pub fn parse(data: &'a [u8]) -> Result<Self, ApplicationLayerError> {
         let [0x90, length, rest @ ..] = data else {
             return Err(ApplicationLayerError::InvalidPayload {

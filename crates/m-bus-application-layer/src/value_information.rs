@@ -280,10 +280,8 @@ impl From<&ValueInformationField> for ValueInformationCoding {
             // value information is empty, as for the alternate code 0x7B.
             0x7D | 0xFD => Self::MainVIFExtension,
             0xFB => Self::AlternateVIFExtension,
-            0x7E => Self::ManufacturerSpecific,
-            0xFE => Self::ManufacturerSpecific,
-            0x7F => Self::ManufacturerSpecific,
-            0xFF => Self::ManufacturerSpecific,
+            0x7E | 0xFE => Self::AnyValueInformationField,
+            0x7F | 0xFF => Self::ManufacturerSpecific,
         }
     }
 }
@@ -303,6 +301,7 @@ pub enum ValueInformationCoding {
     MainVIFExtension,
     AlternateVIFExtension,
     ManufacturerSpecific,
+    AnyValueInformationField,
 }
 
 impl<'a> ValueInformationBlock<'a> {
@@ -570,29 +569,48 @@ fn head_vif_info(
                     units: &[unit!(Year)],
                     ..VifInfo::EMPTY
                 },
-                0x30 => labels!(ValueLabel::DimensionlessHCA),
-                0x31 => labels!(ValueLabel::DataContainerForWmbusProtocol),
-                0x32 => VifInfo {
-                    labels: &[ValueLabel::PeriodOfNormalDataTransmission],
-                    units: &[unit!(Second)],
+                0x30 => labels!(ValueLabel::StartOfTariff),
+                0x31..=0x33 => VifInfo {
+                    labels: &[ValueLabel::DurationOfTariff],
+                    units: match first_vife_data & 0b11 {
+                        1 => &[unit!(Minute)],
+                        2 => &[unit!(Hour)],
+                        _ => &[unit!(Day)],
+                    },
                     ..VifInfo::EMPTY
                 },
-                0x33 => VifInfo {
-                    labels: &[ValueLabel::PeriodOfNormalDataTransmission],
-                    units: &[unit!(Meter)],
+                0x34..=0x37 => VifInfo {
+                    labels: &[ValueLabel::PeriodOfTariff],
+                    units: match first_vife_data & 0b11 {
+                        0 => &[unit!(Second)],
+                        1 => &[unit!(Minute)],
+                        2 => &[unit!(Hour)],
+                        _ => &[unit!(Day)],
+                    },
                     ..VifInfo::EMPTY
                 },
-                0x34 => VifInfo {
-                    labels: &[ValueLabel::PeriodOfNormalDataTransmission],
-                    units: &[unit!(Hour)],
+                0x38 => VifInfo {
+                    labels: &[ValueLabel::PeriodOfTariff],
+                    units: &[unit!(Month)],
                     ..VifInfo::EMPTY
                 },
-                0x35 => VifInfo {
-                    labels: &[ValueLabel::PeriodOfNormalDataTransmission],
-                    units: &[unit!(Day)],
+                0x39 => VifInfo {
+                    labels: &[ValueLabel::PeriodOfTariff],
+                    units: &[unit!(Year)],
                     ..VifInfo::EMPTY
                 },
                 0x3A => labels!(ValueLabel::Dimensionless),
+                0x3B => labels!(ValueLabel::DataContainerForWmbusProtocol),
+                0x3C..=0x3F => VifInfo {
+                    labels: &[ValueLabel::PeriodOfNormalDataTransmission],
+                    units: match first_vife_data & 0b11 {
+                        0 => &[unit!(Second)],
+                        1 => &[unit!(Minute)],
+                        2 => &[unit!(Hour)],
+                        _ => &[unit!(Day)],
+                    },
+                    ..VifInfo::EMPTY
+                },
                 0x40..=0x4F => VifInfo {
                     labels: &[ValueLabel::Voltage],
                     units: &[unit!(Volt)],
@@ -610,7 +628,7 @@ fn head_vif_info(
                 0x62 => labels!(ValueLabel::ControlSignal),
                 0x63 => labels!(ValueLabel::DayOfWeek),
                 0x64 => labels!(ValueLabel::WeekNumber),
-                0x65 => labels!(ValueLabel::TimePointOfChangeOfTariff),
+                0x65 => labels!(ValueLabel::TimePointOfDayChange),
                 0x66 => labels!(ValueLabel::StateOfParameterActivation),
                 0x67 => labels!(ValueLabel::SpecialSupplierInformation),
                 0x68 => VifInfo {
@@ -650,7 +668,7 @@ fn head_vif_info(
                 },
                 0x6F => VifInfo {
                     labels: &[ValueLabel::OperatingTimeBattery],
-                    units: &[unit!(Hour)],
+                    units: &[unit!(Year)],
                     ..VifInfo::EMPTY
                 },
                 0x70 => VifInfo {
@@ -665,31 +683,17 @@ fn head_vif_info(
                 },
                 0x72 => labels!(ValueLabel::DaylightSavingBeginningEndingDeviation),
                 0x73 => labels!(ValueLabel::ListeningWindowManagementData),
-                0x74 => labels!(ValueLabel::RemainingBatteryLifeTime),
+                0x74 => VifInfo {
+                    labels: &[ValueLabel::RemainingBatteryLifeTime],
+                    units: &[unit!(Day)],
+                    ..VifInfo::EMPTY
+                },
                 0x75 => labels!(ValueLabel::NumberOfTimesTheMeterWasStopped),
                 0x76 => VifInfo {
                     labels: &[ValueLabel::DataContainerForManufacturerSpecificProtocol],
                     ..VifInfo::EMPTY
                 },
-                0x7D => match second_vife_data.map(|s| s & 0x7F) {
-                    Some(0x00) => labels!(ValueLabel::CurrentlySelectedApplication),
-                    Some(0x02) => VifInfo {
-                        labels: &[ValueLabel::RemainingBatteryLifeTime],
-                        units: &[unit!(Month)],
-                        ..VifInfo::EMPTY
-                    },
-                    Some(0x03) => VifInfo {
-                        labels: &[ValueLabel::RemainingBatteryLifeTime],
-                        units: &[unit!(Year)],
-                        ..VifInfo::EMPTY
-                    },
-                    Some(0x3E) => VifInfo {
-                        labels: &[ValueLabel::MoistureLevel],
-                        units: &[unit!(Percent)],
-                        ..VifInfo::EMPTY
-                    },
-                    _ => labels!(ValueLabel::Reserved),
-                },
+                0x7D => nested_main_vife_info(second_vife_data),
                 _ => labels!(ValueLabel::Reserved),
             }
         }
@@ -857,6 +861,9 @@ fn head_vif_info(
             }
         }
         ValueInformationCoding::PlainText => labels!(ValueLabel::PlainText),
+        ValueInformationCoding::AnyValueInformationField => {
+            labels!(ValueLabel::AnyValueInformationField)
+        }
         ValueInformationCoding::ManufacturerSpecific => labels!(ValueLabel::ManufacturerSpecific),
     })
 }
@@ -924,7 +931,7 @@ fn orthogonal_vife_info(data: u8, combinable_ext: bool) -> VifInfo {
                 units: &[unit!(Increment), unit!(OutputPulseOnChannel1 ^ -1)],
                 ..VifInfo::EMPTY
             },
-            0x2C => units!(unit!(Liter)),
+            0x2C => units!(unit!(Liter ^ -1)),
             0x2D => units!(unit!(Meter ^ -3)),
             0x2E => units!(unit!(Kilogram ^ -1)),
             0x2F => units!(unit!(Kelvin ^ -1)),
@@ -1109,9 +1116,9 @@ fn orthogonal_vife_info(data: u8, combinable_ext: bool) -> VifInfo {
             0x69 => labels!(ValueLabel::LeakageValues),
             0x6D => labels!(ValueLabel::OverflowValues),
             0x6A => labels!(ValueLabel::DateOfBeginFirst),
-            0x6B => labels!(ValueLabel::DateOfBeginLast),
-            0x6E => labels!(ValueLabel::DateOfEndLast),
-            0x6F => labels!(ValueLabel::DateOfEndFirst),
+            0x6B => labels!(ValueLabel::DateOfEndFirst),
+            0x6E => labels!(ValueLabel::DateOfBeginLast),
+            0x6F => labels!(ValueLabel::DateOfEndLast),
             0x70..=0x77 => VifInfo {
                 scale: (data & 0b111) as isize - 6,
                 ..VifInfo::EMPTY
@@ -1128,6 +1135,121 @@ fn orthogonal_vife_info(data: u8, combinable_ext: bool) -> VifInfo {
             0x7F => labels!(ValueLabel::NextVIFEAndDataOfThisBlockAreManufacturerSpecific),
             _ => labels!(ValueLabel::Reserved),
         }
+    }
+}
+
+fn nested_main_vife_info(selector: Option<u8>) -> VifInfo {
+    match selector.map(|byte| byte & 0x7F) {
+        Some(0x00) => labels!(ValueLabel::CurrentlySelectedApplication),
+        Some(0x02) => VifInfo {
+            labels: &[ValueLabel::RemainingBatteryLifeTime],
+            units: &[unit!(Month)],
+            ..VifInfo::EMPTY
+        },
+        Some(0x03) => VifInfo {
+            labels: &[ValueLabel::RemainingBatteryLifeTime],
+            units: &[unit!(Year)],
+            ..VifInfo::EMPTY
+        },
+        Some(0x3E) => VifInfo {
+            labels: &[ValueLabel::MoistureLevel],
+            units: &[unit!(Percent)],
+            ..VifInfo::EMPTY
+        },
+        #[cfg(feature = "oms-gen5")]
+        Some(code) => oms_nested_vife_info(code),
+        _ => labels!(ValueLabel::Reserved),
+    }
+}
+
+#[cfg(feature = "oms-gen5")]
+fn oms_nested_vife_info(code: u8) -> VifInfo {
+    use ValueLabel::*;
+
+    macro_rules! quantity {
+        ($label:ident, [$($unit:expr),+], $scale:expr) => {
+            VifInfo {
+                labels: &[$label],
+                units: &[$($unit),+],
+                scale: $scale,
+                ..VifInfo::EMPTY
+            }
+        };
+    }
+
+    match code {
+        0x01 => labels!(SubDeviceTypeList),
+        code @ 0x10..=0x11 => quantity!(
+            CarbonDioxideConcentration,
+            [unit!(PartsPerMillion)],
+            isize::from(code - 0x10)
+        ),
+        code @ 0x12..=0x13 => quantity!(
+            CarbonMonoxideConcentration,
+            [unit!(PartsPerMillion)],
+            isize::from(code - 0x12)
+        ),
+        code @ 0x14..=0x15 => quantity!(
+            VolatileOrganicCompoundConcentration,
+            [unit!(PartsPerBillion)],
+            isize::from(code - 0x14)
+        ),
+        0x16 => quantity!(
+            VolatileOrganicCompoundConcentration,
+            [unit!(Microgram), unit!(Meter ^ -3)],
+            0
+        ),
+        0x17 => quantity!(
+            ParticleMassConcentration,
+            [unit!(Microgram), unit!(Meter ^ -3)],
+            0
+        ),
+        0x18 => quantity!(
+            Pm1MassConcentration,
+            [unit!(Microgram), unit!(Meter ^ -3)],
+            0
+        ),
+        0x19 => quantity!(
+            Pm2_5MassConcentration,
+            [unit!(Microgram), unit!(Meter ^ -3)],
+            0
+        ),
+        0x1A => quantity!(
+            Pm10MassConcentration,
+            [unit!(Microgram), unit!(Meter ^ -3)],
+            0
+        ),
+        0x1B => quantity!(ParticleCountConcentration, [unit!(Meter ^ -3)], 5),
+        0x1C => quantity!(Pm1CountConcentration, [unit!(Meter ^ -3)], 5),
+        0x1D => quantity!(Pm2_5CountConcentration, [unit!(Meter ^ -3)], 5),
+        0x1E => quantity!(Pm10CountConcentration, [unit!(Meter ^ -3)], 5),
+        0x1F => quantity!(Illuminance, [unit!(Lux)], 0),
+        0x20 => quantity!(LuminousIntensity, [unit!(Candela)], 0),
+        0x21 => quantity!(Irradiance, [unit!(Watt), unit!(Meter ^ -2)], 0),
+        0x22 => quantity!(WindSpeed, [unit!(Meter), unit!(Second ^ -1)], 0),
+        0x23 => quantity!(Rainfall, [unit!(Liter), unit!(Millimeter ^ -2)], 0),
+        0x24 => quantity!(SoundLevel, [unit!(DecibelAWeighted)], 0),
+        0x25 => quantity!(Turbidity, [unit!(FormazinNephelometricUnit)], 0),
+        0x27 => quantity!(Acidity, [unit!(PH)], -1),
+        0x2C => labels!(RemovalCount),
+        0x2D => labels!(TestButtonOperationCount),
+        0x2E => labels!(AlarmCount),
+        0x2F => labels!(AlarmMuteOperationCount),
+        0x30 => labels!(ObstacleDetectionCount),
+        0x31 => labels!(SmokeEntryBlockageCount),
+        0x32 => labels!(SmokeChamberDefectCount),
+        0x33 => labels!(FailedSelfTestCount),
+        0x34 => labels!(SounderDefectCount),
+        0x38 => quantity!(BatteryLevel, [unit!(Percent)], 0),
+        0x39 => quantity!(SmokeChamberPollution, [unit!(Percent)], 0),
+        0x3A => quantity!(Distance, [unit!(Millimeter)], 0),
+        0x3B => quantity!(Distance, [unit!(Centimeter)], 0),
+        0x40 => labels!(PressureStatus),
+        0x41 => labels!(SmokeAlarmStatus),
+        0x42 => labels!(CarbonMonoxideAlarmStatus),
+        0x43 => labels!(HeatAlarmStatus),
+        0x44 => labels!(DoorWindowLockStatus),
+        _ => labels!(Reserved),
     }
 }
 
@@ -1148,16 +1270,18 @@ impl From<u8> for ValueInformationField {
 ///
 /// Primary and PlainText start at VIFE[0]; MainVIFExtension and
 /// AlternateVIFExtension start at VIFE[1]; ManufacturerSpecific has no chain.
-/// Main extension 0x7D deliberately reuses VIFE[1] as both its sub-code and
-/// the first orthogonal VIFE, preserving the original decoder's behavior.
 fn orthogonal_chain(
     coding: ValueInformationCoding,
     ext: Option<ValueInformationFieldExtensions<'_>>,
 ) -> ValueInformationFieldExtensions<'_> {
     let mut chain = ext.unwrap_or(ValueInformationFieldExtensions(&[]));
     match coding {
-        ValueInformationCoding::MainVIFExtension
-        | ValueInformationCoding::AlternateVIFExtension => {
+        ValueInformationCoding::MainVIFExtension => {
+            if chain.next().is_some_and(|first| first.data == 0xFD) {
+                chain.next();
+            }
+        }
+        ValueInformationCoding::AlternateVIFExtension => {
             chain.next();
         }
         ValueInformationCoding::ManufacturerSpecific => return ValueInformationFieldExtensions(&[]),
@@ -1704,6 +1828,48 @@ pub enum ValueLabel {
     ReturnTemperature,
     TemperatureDifference,
     ExternalTemperature,
+    SubDeviceTypeList,
+    CarbonDioxideConcentration,
+    CarbonMonoxideConcentration,
+    VolatileOrganicCompoundConcentration,
+    ParticleMassConcentration,
+    Pm1MassConcentration,
+    Pm2_5MassConcentration,
+    Pm10MassConcentration,
+    ParticleCountConcentration,
+    Pm1CountConcentration,
+    Pm2_5CountConcentration,
+    Pm10CountConcentration,
+    Illuminance,
+    LuminousIntensity,
+    Irradiance,
+    WindSpeed,
+    Rainfall,
+    SoundLevel,
+    Turbidity,
+    Acidity,
+    BatteryLevel,
+    SmokeChamberPollution,
+    Distance,
+    RemovalCount,
+    TestButtonOperationCount,
+    AlarmCount,
+    AlarmMuteOperationCount,
+    ObstacleDetectionCount,
+    SmokeEntryBlockageCount,
+    SmokeChamberDefectCount,
+    FailedSelfTestCount,
+    SounderDefectCount,
+    PressureStatus,
+    SmokeAlarmStatus,
+    CarbonMonoxideAlarmStatus,
+    HeatAlarmStatus,
+    DoorWindowLockStatus,
+    StartOfTariff,
+    DurationOfTariff,
+    PeriodOfTariff,
+    TimePointOfDayChange,
+    AnyValueInformationField,
 }
 
 #[cfg(feature = "std")]
@@ -1800,6 +1966,16 @@ pub enum UnitName {
     AmericanGallon,
     Calorie,
     BritishThermalUnit,
+    PartsPerMillion,
+    PartsPerBillion,
+    Microgram,
+    Lux,
+    Candela,
+    Millimeter,
+    DecibelAWeighted,
+    FormazinNephelometricUnit,
+    PH,
+    Centimeter,
 }
 
 #[cfg(feature = "std")]
@@ -1847,6 +2023,16 @@ impl fmt::Display for UnitName {
             UnitName::Fahrenheit => write!(f, "°F"),
             UnitName::AmericanGallon => write!(f, "UsGal"),
             UnitName::BritishThermalUnit => write!(f, "BTU"),
+            UnitName::PartsPerMillion => write!(f, "ppm"),
+            UnitName::PartsPerBillion => write!(f, "ppb"),
+            UnitName::Microgram => write!(f, "µg"),
+            UnitName::Lux => write!(f, "lx"),
+            UnitName::Candela => write!(f, "cd"),
+            UnitName::Millimeter => write!(f, "mm"),
+            UnitName::Centimeter => write!(f, "cm"),
+            UnitName::DecibelAWeighted => write!(f, "dB(A)"),
+            UnitName::FormazinNephelometricUnit => write!(f, "FNU"),
+            UnitName::PH => write!(f, "pH"),
             UnitName::Calorie => write!(f, "cal"),
         }
     }
@@ -2652,13 +2838,11 @@ mod tests {
     }
 
     #[test]
-    fn main_extension_subcode_is_also_orthogonal() {
+    fn main_extension_subcode_is_not_orthogonal() {
         use super::*;
         let block = ValueInformationBlock::try_from([0xFD, 0xFD, 0x3E].as_slice()).unwrap();
         let vi = ValueInformation::try_from(&block).unwrap();
-        assert!(vi
-            .labels()
-            .eq([ValueLabel::MoistureLevel, ValueLabel::ValueAtBaseConditions]));
+        assert!(vi.labels().eq([ValueLabel::MoistureLevel]));
         assert!(vi.units().eq([unit!(Percent)]));
     }
 

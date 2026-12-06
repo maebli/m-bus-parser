@@ -1,7 +1,7 @@
 use super::{
     data_information::{
-        Data, DataFieldCoding, DataInformation, DataInformationBlock, DataType,
-        InverseCompactProfile, SpecialFunctions,
+        read_unsigned_integer, Data, DataFieldCoding, DataInformation, DataInformationBlock,
+        DataType, IntegerEncoding, InverseCompactProfile, SpecialFunctions,
     },
     value_information::{ValueInformation, ValueInformationBlock, ValueLabel},
     variable_user_data::DataRecordError,
@@ -67,6 +67,18 @@ impl<'a> DataRecord<'a> {
     }
 
     #[must_use]
+    pub fn unsigned_integer_value(&self, msb_first: bool) -> Option<u64> {
+        let coding = self.data_information()?.data_field_coding;
+        let raw = &self.data_record_header.raw_data_record_header;
+        if !raw.uses_unsigned_integers() {
+            return None;
+        }
+        let width = coding.fixed_integer_width()?;
+        let payload = self.raw_bytes.get(raw.get_size()..)?;
+        read_unsigned_integer(payload, width, msb_first).ok()
+    }
+
+    #[must_use]
     pub fn get_size(&self) -> usize {
         self.raw_bytes.len()
     }
@@ -96,7 +108,7 @@ impl<'a> DataRecord<'a> {
     /// again, so it can be built directly in their result.
     pub(crate) fn parse(
         data: &'a [u8],
-        fixed_data_header: Option<&'a LongTplHeader>,
+        msb_first: bool,
         consumed: &mut usize,
     ) -> Result<Self, DataRecordError> {
         *consumed = data.len();
@@ -126,7 +138,9 @@ impl<'a> DataRecord<'a> {
                 DataFieldCoding::SpecialFunctions(SpecialFunctions::ManufacturerSpecific),
                 |data_info| data_info.data_field_coding,
             );
-        let mut data_out = match data_field_coding.parse(rest, fixed_data_header) {
+        let encoding =
+            IntegerEncoding::new(msb_first, raw_data_record_header.uses_unsigned_integers());
+        let mut data_out = match data_field_coding.parse_with_encoding(rest, encoding) {
             Ok(data_out) => data_out,
             Err(error) => {
                 // A record whose contents fail to decode must not cost us the
@@ -148,8 +162,8 @@ impl<'a> DataRecord<'a> {
                 .is_some_and(|info| info.has_label(ValueLabel::InverseCompactProfile))
             {
                 data_out.value = Some(DataType::InverseCompactProfile(InverseCompactProfile {
-                    bytes: text.0,
-                    msb_first: fixed_data_header.is_some_and(|header| header.lsb_order),
+                    bytes: text.bytes,
+                    msb_first,
                 }));
             }
         }
@@ -204,6 +218,30 @@ impl DataRecordHeader<'_> {
 }
 
 impl RawDataRecordHeader<'_> {
+    fn uses_unsigned_integers(&self) -> bool {
+        let Some(block) = self.value_information_block.as_ref() else {
+            return false;
+        };
+        if block.value_information.data != 0xFD {
+            return false;
+        }
+        let Some(extensions) = block.value_information_extension.as_ref() else {
+            return false;
+        };
+        let mut extensions = extensions.iter();
+        match extensions.next().map(|item| item.data) {
+            Some(0xFD) => extensions
+                .next()
+                .is_some_and(|item| matches!(item.data & 0x7F, 0x02 | 0x03)),
+            Some(selector) => matches!(
+                selector & 0x7F,
+                0x08..=0x16 | 0x18..=0x19 | 0x1C..=0x1D | 0x20..=0x23 | 0x2B..=0x2F
+                    | 0x31..=0x39 | 0x3C..=0x3F | 0x63..=0x64 | 0x66..=0x6B | 0x74..=0x75
+            ),
+            None => false,
+        }
+    }
+
     pub(crate) fn get_size(&self) -> usize {
         let s = self.data_information_block.get_size();
         if let Some(x) = &self.value_information_block {
@@ -315,14 +353,14 @@ impl<'a> TryFrom<(&'a [u8], &'a LongTplHeader)> for DataRecord<'a> {
     fn try_from(
         (data, fixed_data_header): (&'a [u8], &'a LongTplHeader),
     ) -> Result<Self, Self::Error> {
-        Self::parse(data, Some(fixed_data_header), &mut 0)
+        Self::parse(data, fixed_data_header.lsb_order, &mut 0)
     }
 }
 
 impl<'a> TryFrom<&'a [u8]> for DataRecord<'a> {
     type Error = DataRecordError;
     fn try_from(data: &'a [u8]) -> Result<Self, Self::Error> {
-        Self::parse(data, None, &mut 0)
+        Self::parse(data, false, &mut 0)
     }
 }
 

@@ -100,7 +100,7 @@ impl<'a> TryFrom<&'a [u8]> for DataInformationBlock<'a> {
 
         let length = data.iter().take_while(|&&u8| u8 & 0x80 != 0).count();
         let offset = length + 1;
-        if offset > MAXIMUM_DATA_INFORMATION_SIZE {
+        if offset > MAXIMUM_DATA_INFORMATION_EXTENSIONS {
             return Err(DataInformationError::DataTooLong);
         }
         Ok(DataInformationBlock {
@@ -156,7 +156,7 @@ impl std::fmt::Display for DataInformation {
     }
 }
 
-const MAXIMUM_DATA_INFORMATION_SIZE: usize = 11;
+const MAXIMUM_DATA_INFORMATION_EXTENSIONS: usize = 10;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -211,7 +211,7 @@ impl TryFrom<&DataInformationBlock<'_>> for DataInformation {
         if let Some(difes) = possible_difes {
             let mut tariff_index = 0;
             for (device_index, dife) in difes.clone().enumerate() {
-                if extension_index > MAXIMUM_DATA_INFORMATION_SIZE {
+                if extension_index > MAXIMUM_DATA_INFORMATION_EXTENSIONS {
                     return Err(DataInformationError::DataTooLong);
                 }
                 let dife = dife.data;
@@ -271,43 +271,63 @@ impl TryFrom<&DataInformationBlock<'_>> for DataInformation {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize), serde(into = "String"))]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct TextUnit<'a>(pub(crate) &'a [u8]);
+pub struct TextUnit<'a> {
+    pub(crate) bytes: &'a [u8],
+    msb_first: bool,
+}
+
 impl<'a> TextUnit<'a> {
     #[must_use]
     pub const fn new(input: &'a [u8]) -> Self {
-        Self(input)
+        Self::from_wire(input, false)
+    }
+
+    const fn from_wire(bytes: &'a [u8], msb_first: bool) -> Self {
+        Self { bytes, msb_first }
+    }
+}
+
+impl PartialEq for TextUnit<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        if self.msb_first == other.msb_first {
+            self.bytes == other.bytes
+        } else {
+            self.bytes.iter().eq(other.bytes.iter().rev())
+        }
     }
 }
 
 impl PartialEq<str> for TextUnit<'_> {
     fn eq(&self, other: &str) -> bool {
-        self.0.iter().eq(other.as_bytes().iter().rev())
+        if self.msb_first {
+            self.bytes == other.as_bytes()
+        } else {
+            self.bytes.iter().rev().eq(other.as_bytes())
+        }
     }
 }
 
 #[cfg(feature = "std")]
 impl std::fmt::Display for TextUnit<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", decode_text_unit(self.0))
+        f.write_str(&String::from(*self))
     }
 }
 
 #[cfg(feature = "std")]
 impl From<TextUnit<'_>> for String {
     fn from(value: TextUnit<'_>) -> Self {
-        decode_text_unit(value.0)
-    }
-}
-
-#[cfg(feature = "std")]
-fn decode_text_unit(input: &[u8]) -> String {
-    let bytes: Vec<u8> = input.iter().copied().rev().collect();
-    match String::from_utf8(bytes) {
-        Ok(value) => value,
-        Err(error) => error.into_bytes().into_iter().map(char::from).collect(),
+        let mut bytes = value.bytes.to_vec();
+        if !value.msb_first {
+            bytes.reverse();
+        }
+        match String::from_utf8(bytes) {
+            Ok(value) => value,
+            Err(error) => error.into_bytes().into_iter().map(char::from).collect(),
+        }
     }
 }
 
@@ -545,6 +565,14 @@ macro_rules! parse_month {
     };
 }
 
+const fn parse_calendar_month(input: u8) -> SingleEveryOrInvalid<Month> {
+    if input & 0x0F == 0x0F {
+        SingleEveryOrInvalid::Every()
+    } else {
+        parse_month!(input)
+    }
+}
+
 /// Decode the seven year bits of an EN 13757-3 type F, G or I field.
 ///
 /// The year is split across two bytes: `$day_index` carries Y0..Y2 in bits
@@ -685,7 +713,45 @@ fn bcd_to_value_floating(
     })
 }
 
-fn integer_to_value_internal(data: &[u8], byte_size: usize) -> Data<'_> {
+pub(crate) enum IntegerEncoding {
+    SignedLsb,
+    SignedMsb,
+    UnsignedLsb,
+    UnsignedMsb,
+}
+
+impl IntegerEncoding {
+    pub(crate) const fn new(msb_first: bool, unsigned: bool) -> Self {
+        match (msb_first, unsigned) {
+            (false, false) => Self::SignedLsb,
+            (true, false) => Self::SignedMsb,
+            (false, true) => Self::UnsignedLsb,
+            (true, true) => Self::UnsignedMsb,
+        }
+    }
+}
+
+pub(crate) fn read_unsigned_integer(
+    payload: &[u8],
+    width: usize,
+    msb_first: bool,
+) -> Result<u64, DataRecordError> {
+    let bytes = payload
+        .get(..width)
+        .ok_or(DataRecordError::InsufficientData)?;
+    let append = |value, &byte| (value << 8) | u64::from(byte);
+    let value = if msb_first {
+        bytes.iter().fold(0, append)
+    } else {
+        bytes.iter().rev().fold(0, append)
+    };
+    if value == u64::MAX >> (64 - width * 8) {
+        return Err(DataInformationError::InvalidValueInformation.into());
+    }
+    Ok(value)
+}
+
+fn integer_to_value_internal(data: &[u8], byte_size: usize, msb_first: bool) -> Data<'_> {
     let is_empty_integer = byte_size == 0;
     if is_empty_integer {
         return Data {
@@ -694,10 +760,35 @@ fn integer_to_value_internal(data: &[u8], byte_size: usize) -> Data<'_> {
         };
     }
 
+    let field = &data[..byte_size];
+    let byte_from_low = |index| {
+        if msb_first {
+            field[field.len() - 1 - index]
+        } else {
+            field[index]
+        }
+    };
+
+    if byte_size > 8 {
+        let negative = byte_from_low(byte_size - 1) & 0x80 != 0;
+        let magnitude = (0..byte_size).rev().fold(0.0, |value, index| {
+            let byte = byte_from_low(index);
+            value * 256.0 + f64::from(if negative { !byte } else { byte })
+        });
+        return Data {
+            value: Some(DataType::LossyNumber(if negative {
+                -(magnitude + 1.0)
+            } else {
+                magnitude
+            })),
+            size: byte_size,
+        };
+    }
+
     let mut data_value = 0i64;
     let mut shift = 0;
-    for byte in data.iter().take(if byte_size > 8 { 8 } else { byte_size }) {
-        data_value |= (*byte as i64) << shift;
+    for index in 0..byte_size {
+        data_value |= i64::from(byte_from_low(index)) << shift;
         shift += 8;
     }
 
@@ -708,13 +799,8 @@ fn integer_to_value_internal(data: &[u8], byte_size: usize) -> Data<'_> {
         data_value
     };
 
-    let output = if byte_size > 8 {
-        DataType::LossyNumber(data_value as f64)
-    } else {
-        DataType::Number(data_value as f64)
-    };
     Data {
-        value: Some(output),
+        value: Some(DataType::Number(data_value as f64)),
         size: byte_size,
     }
 }
@@ -766,15 +852,64 @@ impl DataFieldCoding {
         input: &'a [u8],
         fixed_data_header: Option<&'a LongTplHeader>,
     ) -> Result<Data<'a>, DataRecordError> {
-        let lsb_order = fixed_data_header.map(|x| x.lsb_order).unwrap_or(false);
+        self.parse_with_order(
+            input,
+            fixed_data_header.is_some_and(|header| header.lsb_order),
+        )
+    }
 
+    pub(crate) fn parse_with_order<'a>(
+        &self,
+        input: &'a [u8],
+        msb_first: bool,
+    ) -> Result<Data<'a>, DataRecordError> {
+        self.parse_with_encoding(input, IntegerEncoding::new(msb_first, false))
+    }
+
+    pub(crate) fn fixed_integer_width(&self) -> Option<usize> {
+        match self {
+            Self::Integer8Bit => Some(1),
+            Self::Integer16Bit => Some(2),
+            Self::Integer24Bit => Some(3),
+            Self::Integer32Bit => Some(4),
+            Self::Integer48Bit => Some(6),
+            Self::Integer64Bit => Some(8),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn parse_with_encoding<'a>(
+        &self,
+        input: &'a [u8],
+        encoding: IntegerEncoding,
+    ) -> Result<Data<'a>, DataRecordError> {
+        let msb_first = matches!(
+            encoding,
+            IntegerEncoding::SignedMsb | IntegerEncoding::UnsignedMsb
+        );
+        let unsigned = matches!(
+            encoding,
+            IntegerEncoding::UnsignedLsb | IntegerEncoding::UnsignedMsb
+        );
+        let width = if unsigned {
+            self.fixed_integer_width()
+        } else {
+            None
+        };
+        if let Some(width) = width {
+            let value = read_unsigned_integer(input, width, msb_first)?;
+            return Ok(Data {
+                value: Some(DataType::Number(value as f64)),
+                size: width,
+            });
+        }
         macro_rules! bcd_to_value {
             ($data:expr, $num_digits:expr) => {{
-                bcd_to_value_internal($data, $num_digits, 1, lsb_order)
+                bcd_to_value_internal($data, $num_digits, 1, msb_first)
             }};
 
             ($data:expr, $num_digits:expr, $sign:expr) => {{
-                bcd_to_value_internal($data, $num_digits, $sign, lsb_order)
+                bcd_to_value_internal($data, $num_digits, $sign, msb_first)
             }};
         }
 
@@ -783,7 +918,7 @@ impl DataFieldCoding {
                 if $data.len() < $byte_size {
                     return Err(DataRecordError::InsufficientData);
                 }
-                Ok(integer_to_value_internal($data, $byte_size))
+                Ok(integer_to_value_internal($data, $byte_size, msb_first))
             }};
         }
         match self {
@@ -809,7 +944,11 @@ impl DataFieldCoding {
                 {
                     let x: [u8; 4] = x;
                     Ok(Data {
-                        value: Some(DataType::Number(f64::from(f32::from_le_bytes(x)))),
+                        value: Some(DataType::Number(f64::from(if msb_first {
+                            f32::from_be_bytes(x)
+                        } else {
+                            f32::from_le_bytes(x)
+                        }))),
                         size: 4,
                     })
                 } else {
@@ -832,10 +971,11 @@ impl DataFieldCoding {
                 let mut length = *input.first().ok_or(DataRecordError::InsufficientData)?;
                 match length {
                     0x00..=0xBF => Ok(Data {
-                        value: Some(DataType::Text(TextUnit::new(
+                        value: Some(DataType::Text(TextUnit::from_wire(
                             input
                                 .get(1..(1 + length as usize))
                                 .ok_or(DataRecordError::InsufficientData)?,
+                            msb_first,
                         ))),
                         size: length as usize + 1,
                     }),
@@ -950,7 +1090,8 @@ impl DataFieldCoding {
                     0,
                     0
                 );
-                let month = parse_month!(input.get(1).ok_or(DataRecordError::InsufficientData)?);
+                let month =
+                    parse_calendar_month(*input.get(1).ok_or(DataRecordError::InsufficientData)?);
                 let year = parse_year!(input, 0, 1);
 
                 Ok(Data {
@@ -977,7 +1118,8 @@ impl DataFieldCoding {
                     0,
                     0
                 );
-                let month = parse_month!(input.get(3).ok_or(DataRecordError::InsufficientData)?);
+                let month =
+                    parse_calendar_month(*input.get(3).ok_or(DataRecordError::InsufficientData)?);
                 let year = parse_year!(input, 2, 3);
 
                 Ok(Data {
@@ -1011,6 +1153,10 @@ impl DataFieldCoding {
                 })
             }
             Self::DateTimeTypeI => {
+                if input.len() < 6 {
+                    return Err(DataRecordError::InsufficientData);
+                }
+
                 // note: more information can be extracted from the data,
                 // however, because this data can be derived from the other data that is
                 // that is extracted, it is not necessary to extract it.
@@ -1209,6 +1355,22 @@ mod tests {
     }
 
     #[test]
+    fn metadata_rejects_a_manually_constructed_block_with_eleven_difes() {
+        let mut extensions = [0x80; 11];
+        extensions[10] = 0;
+        let block = DataInformationBlock {
+            data_information_field: DataInformationField::from(0x81),
+            data_information_field_extension: Some(DataInformationFieldExtensions::new(
+                &extensions,
+            )),
+        };
+        assert_eq!(
+            DataInformation::try_from(&block),
+            Err(DataInformationError::DataTooLong)
+        );
+    }
+
+    #[test]
     fn test_data_information() {
         let data = [0x13_u8];
         let result = DataInformationBlock::try_from(data.as_slice());
@@ -1230,7 +1392,7 @@ mod tests {
     #[test]
     fn unextended_dif_does_not_interpret_following_bytes_as_extensions() {
         for dif in 0..=0x7f {
-            let mut bytes = [0xff; MAXIMUM_DATA_INFORMATION_SIZE + 3];
+            let mut bytes = [0xff; MAXIMUM_DATA_INFORMATION_EXTENSIONS + 3];
             bytes[0] = dif;
             let block = DataInformationBlock::try_from(bytes.as_slice()).unwrap();
             assert_eq!(block.data_information_field.data, dif);
@@ -1529,6 +1691,17 @@ mod tests {
     }
 
     #[test]
+    fn date_time_type_i_requires_the_sixth_byte() {
+        let bytes = [0x36, 0x35, 0xC0, 0x53, 0x39, 0x00];
+        for len in 0..bytes.len() {
+            assert_eq!(
+                DataFieldCoding::DateTimeTypeI.parse(&bytes[..len], None),
+                Err(DataRecordError::InsufficientData)
+            );
+        }
+    }
+
+    #[test]
     fn test_date_time_type_i_reads_the_year_from_the_day_and_month_bytes() {
         // 36 35 C0 53 39 00: 19 September 2026, 00:53:54.
         assert_eq!(
@@ -1545,6 +1718,41 @@ mod tests {
                 size: 6,
             })
         );
+    }
+
+    #[test]
+    fn date_types_f_and_g_distinguish_every_month_from_reserved_months() {
+        for (encoded, month) in [
+            (0x30, SingleEveryOrInvalid::Invalid()),
+            (0x3D, SingleEveryOrInvalid::Invalid()),
+            (0x3E, SingleEveryOrInvalid::Invalid()),
+            (0x3F, SingleEveryOrInvalid::Every()),
+        ] {
+            assert_eq!(
+                DataFieldCoding::DateTimeTypeF.parse(&[0x2D, 0x0D, 0x1F, encoded], None),
+                Ok(Data {
+                    value: Some(DataType::DateTime(
+                        SingleEveryOrInvalid::Single(31),
+                        month.clone(),
+                        SingleEveryOrInvalid::Single(2024),
+                        SingleEveryOrInvalid::Single(13),
+                        SingleEveryOrInvalid::Single(45),
+                    )),
+                    size: 4,
+                })
+            );
+            assert_eq!(
+                DataFieldCoding::DateTypeG.parse(&[0x00, encoded], None),
+                Ok(Data {
+                    value: Some(DataType::Date(
+                        SingleEveryOrInvalid::Every(),
+                        month,
+                        SingleEveryOrInvalid::Single(2024),
+                    )),
+                    size: 2,
+                })
+            );
+        }
     }
 
     #[test]
@@ -1566,7 +1774,7 @@ mod tests {
     #[test]
     fn test_integer_to_value_8_bit_positive() {
         let data = [0x7F];
-        let result = integer_to_value_internal(&data, 1);
+        let result = integer_to_value_internal(&data, 1, false);
         assert_eq!(
             result,
             Data {
@@ -1579,7 +1787,7 @@ mod tests {
     #[test]
     fn test_integer_to_value_8_bit_negative() {
         let data = [0xFF];
-        let result = integer_to_value_internal(&data, 1);
+        let result = integer_to_value_internal(&data, 1, false);
         assert_eq!(
             result,
             Data {
@@ -1592,7 +1800,7 @@ mod tests {
     #[test]
     fn test_integer_to_value_64_bit_positive() {
         let data = [0xFA, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
-        let result = integer_to_value_internal(&data, 8);
+        let result = integer_to_value_internal(&data, 8, false);
         assert_eq!(
             result,
             Data {
@@ -1605,7 +1813,7 @@ mod tests {
     #[test]
     fn test_integer_to_value_64_bit_negative() {
         let data = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
-        let result = integer_to_value_internal(&data, 8);
+        let result = integer_to_value_internal(&data, 8, false);
         assert_eq!(
             result,
             Data {
