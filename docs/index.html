@@ -489,6 +489,7 @@
         .oms-report tbody th { font-weight: 600; }
         .oms-report .rule-detail, .oms-report .rule-reference { color: var(--rule-muted); font-size: 0.8rem; font-weight: 400; }
         .oms-report .rule-detail { display: block; margin-top: 3px; }
+        .oms-report .rule-reference a + a { margin-inline-start: 0.6em; }
         .oms-report .inline-reference { display: none; }
         .oms-report [data-status="not_applicable"] { color: var(--rule-muted); }
         .oms-status { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 0.78rem; font-weight: 600; white-space: nowrap; background: var(--rule-header); }
@@ -1964,7 +1965,9 @@
         <template id="oms-table-template">
             <section class="oms-report">
                 <h3 id="oms-report-heading"><span></span><small></small></h3>
-                <p class="oms-scope">Checks use the selected telegram and any preceding telegrams in the capture.</p>
+                <p class="oms-scope">Checks use the selected telegram and any preceding telegrams in the capture.
+                    <a href="https://github.com/maebli/m-bus-parser/pull/234" target="_blank" rel="noopener noreferrer">Lean verification · draft</a>
+                </p>
                 <table aria-labelledby="oms-report-heading">
                     <thead><tr><th scope="col">Result</th><th scope="col">Rule</th><th scope="col" class="reference-column">Reference</th></tr></thead>
                 </table>
@@ -2207,17 +2210,24 @@
                     row.append(rule);
                     const citation = row.insertCell();
                     citation.className = 'rule-reference reference-column';
-                    if (!finding.source_url) continue;
-                    const reference = document.createElement('span');
-                    reference.className = 'rule-reference inline-reference';
-                    const source = document.createElement('a');
-                    source.href = finding.source_url;
-                    source.textContent = finding.reference;
-                    source.target = '_blank';
-                    source.rel = 'noopener noreferrer';
-                    reference.append(source);
-                    rule.append(reference);
-                    citation.append(source.cloneNode(true));
+                    const references = [];
+                    if (finding.source_url) references.push([finding.reference, finding.source_url]);
+                    if (group === 'M-Bus' && finding.rule === 'Wired checksum' && finding.status === 'passed') {
+                        references.push(['View Lean proof', 'https://github.com/maebli/m-bus-parser/blob/dd767c84a3ca3477192d915fa863b3ab835ae5ff/verification/wired/ProductionWiredChecksumProof.lean#L45-L71']);
+                    }
+                    if (!references.length) continue;
+                    const inline = document.createElement('span');
+                    inline.className = 'rule-reference inline-reference';
+                    for (const [label, url] of references) {
+                        const link = document.createElement('a');
+                        link.href = url;
+                        link.textContent = label;
+                        link.target = '_blank';
+                        link.rel = 'noopener noreferrer';
+                        inline.append(link);
+                        citation.append(link.cloneNode(true));
+                    }
+                    rule.append(inline);
                 }
             }
             container.replaceChildren(view);
