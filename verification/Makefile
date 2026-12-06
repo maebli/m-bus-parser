@@ -3590,6 +3590,7 @@ production-vife-transforms: tools
 	$(CHECK) -R "$(PROOF_DIR)" -o "$(PROOF_DIR)/VifeCatalog.olean" "$(PROOF_DIR)/VifeCatalog.lean"
 	$(CHECK) -R application -o "$(PROOF_DIR)/ProductionVifeTransformsProof.olean" application/ProductionVifeTransformsProof.lean
 	$(CHECK) -R application application/ProductionVifeRowsProof.lean
+	$(CHECK) -R application application/ProductionOrthogonalVifeProof.lean
 	$(CHECK) -R application application/ProductionNonmetricRowsProof.lean
 
 .PHONY: production-vif-bounded-metadata
