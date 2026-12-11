@@ -15,4 +15,11 @@ theorem completes (wire : Slice U8) (strictAfl : Bool) :
 
 #print axioms completes
 
+run_cmd do
+  let standard := [``propext, ``Classical.choice, ``Quot.sound]
+  let axioms ← Lean.collectAxioms ``completes
+  let unexpected := axioms.filter fun symbol => !standard.contains symbol
+  unless unexpected.isEmpty do
+    throwError "Unexpected wired traversal axioms: {unexpected}"
+
 end ProductionWiredParseAndTraverse
