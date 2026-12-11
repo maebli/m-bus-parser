@@ -1174,6 +1174,19 @@ WIRED_TYPE_C_FLAGS = --start-from crate::mbus_data::proof_wired_unsigned_integer
 			--include 'core::iter::traits::double_ended::DoubleEndedIterator::rfold'
 endif
 
+WIRED_TRAVERSALS := wired-legacy-extensions-first wired-legacy-plaintext-first \
+                    wired-gen5-extensions-first wired-gen5-plaintext-first
+
+.PHONY: production-wired-type-c-matrix $(WIRED_TRAVERSALS)
+production-wired-type-c-matrix: $(WIRED_TRAVERSALS)
+
+$(WIRED_TRAVERSALS):
+	LEAN_PATH="$(PROOF_DIR)/$@:$$LEAN_PATH" $(MAKE) production-wired-type-c-traversal \
+		PRODUCTION_PARSER_ROOT="$(or $(PRODUCTION_PARSER_ROOT),$(abspath ..))" \
+		PROOF_DIR="$(PROOF_DIR)/$@" \
+		PRODUCTION_WIRED_OMS_GEN5=$(if $(filter wired-gen5-%,$@),1,0) \
+		PLAINTEXT_FIRST=$(if $(filter %-plaintext-first,$@),1,0)
+
 .PHONY: production-wired-type-c-traversal
 production-wired-type-c-traversal:
 	$(MAKE) production-wired-type-c PRODUCTION_WIRED_TYPE_C_TRAVERSAL=1
