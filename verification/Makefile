@@ -64,6 +64,8 @@ CHECK := $(LEAN) -DwarningAsError=true
 CHARON := "$(AENEAS_HOME)/charon" cargo --preset aeneas --sysroot default
 EXTRACT := "$(AENEAS_HOME)/aeneas" -backend lean -dest "$(PROOF_DIR)"
 
+COVERAGE_SOURCE = $(if $(filter 1,$(PARSER_COVERAGE)),(cd "$(1)" && tar -cf "$(PROOF_DIR)/sources.tar" src crates/*/src);)
+
 define QUALIFY_VIF_TYPES
 	awk '/^structure value_information.ValueInformationBlock where$$/ { in_block = 1 } \
 		in_block && /^$$/ { in_block = 0 } \
@@ -951,7 +953,7 @@ WIRED_NESTED_ELL_STD = --nested-ell
 endif
 
 ROOT_AFL_PROJECTION = python3 application/outline_production_authentication.py "$(1)/crates/m-bus-application-layer/src/lib.rs" --finish; \
-    python3 core/project_production_afl.py "$(1)/crates/m-bus-core/src/authentication.rs" "$(2)/src/authentication.rs";
+    python3 core/project_production_afl.py "$(1)/crates/m-bus-core/src/authentication.rs";
 ROOT_AFL_FLAGS = --include m_bus_application_layer::Counter --include 'm_bus_application_layer::_::proof_dispatch_fixed' \
     --include 'm_bus_application_layer::_::COUNTER_BINARY_SIGNED' \
     --include 'm_bus_application_layer::_::from_bcd_hex_digits' \
@@ -1022,7 +1024,7 @@ endif
 ifeq ($(PRODUCTION_WIRED_AFL),1)
 PRODUCTION_ROOT_APPLICATION ?= 1
 PRODUCTION_WIRED_ROOT_TRANSPORT ?= 1
-WIRED_AFL_PROJECTION = $(call ROOT_AFL_PROJECTION,$$projection,../crates/m-bus-core)
+WIRED_AFL_PROJECTION = $(call ROOT_AFL_PROJECTION,$$projection)
 WIRED_AFL_FLAGS = $(ROOT_AFL_FLAGS)
 endif
 
@@ -1174,9 +1176,61 @@ WIRED_TYPE_C_FLAGS = --start-from crate::mbus_data::proof_wired_unsigned_integer
 			--include 'core::iter::traits::double_ended::DoubleEndedIterator::rfold'
 endif
 
+WIRED_TRAVERSALS := wired-legacy-extensions-first wired-legacy-plaintext-first \
+                    wired-gen5-extensions-first wired-gen5-plaintext-first
+
+.PHONY: production-wired-type-c-matrix $(WIRED_TRAVERSALS)
+production-wired-type-c-matrix: $(WIRED_TRAVERSALS)
+
+$(WIRED_TRAVERSALS):
+	LEAN_PATH="$(PROOF_DIR)/$@:$$LEAN_PATH" $(MAKE) $(if $(filter 1,$(PARSER_COVERAGE)),profile-coverage,production-wired-type-c-traversal) \
+		PRODUCTION_PARSER_ROOT="$(or $(PRODUCTION_PARSER_ROOT),$(abspath ..))" \
+		PROOF_DIR="$(PROOF_DIR)/$@" \
+		PRODUCTION_WIRED_OMS_GEN5=$(if $(filter wired-gen5-%,$@),1,0) \
+		PLAINTEXT_FIRST=$(if $(filter %-plaintext-first,$@),1,0)
+
+.PHONY: production-parser-coverage profile-coverage wireless-coverage observer-coverage coverage-report
+production-parser-coverage:
+	$(MAKE) production-wired-type-c-matrix PARSER_COVERAGE=1
+
+define CHECK_COVERAGE
+	(printf 'import %s\n' Lean $(1); cat tools/ProofCoverage.lean; echo 'run_cmd reportProofCoverage') | \
+		$(CHECK) --stdin > "$(PROOF_DIR)/references.tsv" || { cat "$(PROOF_DIR)/references.tsv"; exit 1; }
+endef
+
+profile-coverage: production-wired-type-c-traversal
+	$(call CHECK_COVERAGE,ProductionWiredParseAndTraverseProof ProductionUnsignedAccessorProof)
+	LEAN_PATH="$(PROOF_DIR)/wireless:$$LEAN_PATH" $(MAKE) wireless-coverage \
+		PROOF_DIR="$(PROOF_DIR)/wireless" PRODUCTION_WIRELESS_OMS_GEN5=$(PRODUCTION_WIRED_OMS_GEN5) \
+		PRODUCTION_WIRELESS_ROOT_ELL=1 PRODUCTION_WIRELESS_ROOT_NORMALIZATION=1 PRODUCTION_ROOT_APPLICATION=1
+	LEAN_PATH="$(PROOF_DIR)/observers:$$LEAN_PATH" $(MAKE) observer-coverage \
+		PROOF_DIR="$(PROOF_DIR)/observers" PRODUCTION_SENSOR_OMS=$(PRODUCTION_WIRED_OMS_GEN5) \
+		PRODUCTION_APPLICATION_CRATE="$(PRODUCTION_PARSER_ROOT)/crates/m-bus-application-layer"
+	$(MAKE) coverage-report
+
+COVERAGE_CRATES := m-bus-parser m-bus-core m-bus-application-layer wired-mbus-link-layer wireless-mbus-link-layer
+
+coverage-report: tools
+	@set -e; source_dir=$$(mktemp -d "$(PROOF_DIR)/inventory.XXXXXX"); trap 'rm -rf "$$source_dir"' EXIT; \
+		tar -xf "$(PROOF_DIR)/original.tar" -C "$$source_dir"; \
+		toolchain=$$("$(AENEAS_HOME)/charon" toolchain-path); \
+		(cd "$$source_dir" && cargo "+$$(basename "$$toolchain")" -Z unstable-options doc --locked \
+			--lib --no-deps --document-private-items --output-format json --target-dir target \
+			$(addprefix -p ,$(COVERAGE_CRATES)) \
+			$(if $(filter 1,$(PRODUCTION_WIRED_OMS_GEN5)),--features m-bus-parser/oms-gen5) \
+			$(if $(filter 1,$(PLAINTEXT_FIRST)),--features m-bus-parser/plaintext-before-extension)); \
+		python3 tools/function_coverage.py "$(PROOF_DIR)" "$$source_dir" $(COVERAGE_CRATES)
+
+observer-coverage: production-vif-observers
+	$(call CHECK_COVERAGE,ProductionVifObserversProof)
+
+wireless-coverage: production-wireless-root-link
+	$(call CHECK_COVERAGE,ProductionWirelessStrictHandoffProof ProductionWirelessNoTransportProof ProductionWirelessNormalizedRootProof)
+
 .PHONY: production-wired-type-c-traversal
 production-wired-type-c-traversal:
-	$(MAKE) production-wired-type-c PRODUCTION_WIRED_TYPE_C_TRAVERSAL=1
+	$(MAKE) production-wired-type-c PRODUCTION_WIRED_TYPE_C_TRAVERSAL=1 \
+		PRODUCTION_WIRED_CLOCK=1 PRODUCTION_WIRED_MESSAGE_TOTAL=1 PRODUCTION_WIRED_NESTED_ELL=1
 
 .PHONY: production-wired-type-c
 production-wired-type-c:
@@ -1193,6 +1247,8 @@ production-wired-root: $(if $(filter 1,$(PRODUCTION_ROOT_APPLICATION)),oms-ci-se
 		tar -xf "$$projection/product.tar" -C "$$projection"; \
 		python3 tools/project_wired_root.py "$$projection/src/mbus_data.rs" "$$projection/crates/m-bus-application-layer/src/lib.rs"; \
 		$(WIRED_ROOT_TRANSPORT_OUTLINE) $(call ROOT_APPLICATION_PROJECTION,$$projection,$(WIRED_ROOT_TRANSPORT_PROJECT)) $(WIRED_MESSAGE_PROJECTION) $(WIRED_AFL_PROJECTION) $(WIRED_DECRYPT_PROJECTION) $(WIRED_MODE13_PROJECTION) $(WIRED_FORMAT_PROJECTION) $(WIRED_COMPACT_PROJECTION) $(WIRED_ITERATOR_PROJECTION) $(WIRED_VALUE_PROJECTION) $(WIRED_FIELD_PROJECTION) $(WIRED_TYPE_C_PROJECTION) \
+		$(if $(filter 1,$(PARSER_COVERAGE)),cp "$$projection/product.tar" "$(PROOF_DIR)/original.tar";) \
+		$(call COVERAGE_SOURCE,$$projection) \
 		cd "$$projection"; \
 		$(CHARON) --start-from '{impl core::convert::TryFrom for crate::mbus_data::MbusData}::try_from' \
 			--start-from 'crate::mbus_data::_::parse_strict_wired_afl' \
@@ -1656,6 +1712,7 @@ endif
 	$(CHECK) -R wired -o "$(PROOF_DIR)/ProductionWiredReal32ExtentProof.olean" wired/ProductionWiredReal32ExtentProof.lean
 ifeq ($(PRODUCTION_WIRED_TYPE_C_TRAVERSAL),1)
 	$(CHECK) -R wired -o "$(PROOF_DIR)/ProductionWiredTotalTraversalProof.olean" wired/ProductionWiredTotalTraversalProof.lean
+	$(CHECK) -R wired -o "$(PROOF_DIR)/ProductionWiredParseAndTraverseProof.olean" wired/ProductionWiredParseAndTraverseProof.lean
 else
 	$(CHECK) -R wired -o "$(PROOF_DIR)/ProductionWiredReal32RecordProof.olean" wired/ProductionWiredReal32RecordProof.lean
 ifeq ($(PRODUCTION_WIRED_ROOT_TRANSPORT),1)
@@ -1804,7 +1861,7 @@ WIRELESS_MESSAGE_FLAGS += $(call ROOT_RECORD_METADATA_FLAGS,--include m_bus_appl
 endif
 
 ifeq ($(PRODUCTION_WIRELESS_ROOT_AFL),1)
-WIRELESS_AFL_PROJECTION = $(call ROOT_AFL_PROJECTION,$$scratch,$(PRODUCT_CORE))
+WIRELESS_AFL_PROJECTION = $(call ROOT_AFL_PROJECTION,$$scratch)
 WIRELESS_AFL_FLAGS = $(ROOT_AFL_FLAGS) --include 'm_bus_application_layer::_::proof_dispatch_nested_ell' $(WIRED_ROOT_OPTION_FLAGS)
 endif
 
@@ -1887,6 +1944,8 @@ production-wireless-root-link: $(if $(filter 1,$(PRODUCTION_WIRELESS_ROOT_BCD_VA
 		$(WIRELESS_ROOT_NORMALIZATION_PROJECTION) \
 		python3 core/outline_manufacturer_char.py "$$scratch/crates/m-bus-core/src/lib.rs"; \
 		$(WIRELESS_ROOT_ELL_PROJECTION) $(call ROOT_APPLICATION_PROJECTION,$$scratch,$(WIRELESS_ROOT_TRANSPORT_PROJECT)) $(WIRELESS_MESSAGE_PROJECTION) $(WIRELESS_AFL_PROJECTION) $(WIRELESS_DECRYPT_PROJECTION) $(WIRELESS_MODE13_PROJECTION) $(WIRELESS_ROOT_ITERATOR_PROJECTION) $(WIRELESS_DIF_SOURCE) $(WIRELESS_MARKER_PROJECTION) \
+		$(if $(filter 1,$(PARSER_COVERAGE)),cmp "$$scratch/product.tar" "$(PROOF_DIR)/../original.tar";) \
+		$(call COVERAGE_SOURCE,$$scratch) \
 		cd "$$scratch"; \
 		$(CHARON) --no-dedup-serialized-ast \
 			--start-from '{impl core::convert::TryFrom for crate::mbus_data::MbusData}::try_from' \
@@ -2758,7 +2817,7 @@ production-application-entry: wire-bytes trusted-rust-std-model
 	$(CHECK) -R application application/ProductionFixedSemanticProof.lean
 
 ifeq ($(PRODUCTION_AFL_HEADER),1)
-PRODUCTION_AFL_PROJECT = python3 core/project_production_afl.py "$$scratch/crates/m-bus-core/src/authentication.rs" ../crates/m-bus-core/src/authentication.rs;
+PRODUCTION_AFL_PROJECT = python3 core/project_production_afl.py "$$scratch/crates/m-bus-core/src/authentication.rs";
 PRODUCTION_AFL_FLAGS = --include 'm_bus_core::authentication::*'
 else
 PRODUCTION_AFL_PROJECT =
@@ -3883,7 +3942,7 @@ production-transport-decryption: tools
 		python3 application/project_tpl_decrypt.py "$$source/crates/m-bus-application-layer/src/lib.rs"; \
 		python3 application/project_short_tpl_decrypt.py "$$source/crates/m-bus-application-layer/src/lib.rs"; \
 		python3 core/project_decryption_result.py "$$source/crates/m-bus-core/src/decryption.rs"; \
-		python3 core/project_production_afl.py "$$source/crates/m-bus-core/src/authentication.rs" ../crates/m-bus-core/src/authentication.rs; \
+		python3 core/project_production_afl.py "$$source/crates/m-bus-core/src/authentication.rs"; \
 		cd "$$source/crates/m-bus-application-layer"; \
 		$(CHARON) --start-from 'crate::UserDataBlock::decrypt_variable_data' \
 			--start-from 'crate::UserDataBlock::decrypt_variable_data_with_context' \
@@ -4063,6 +4122,8 @@ production-vif-observers: trusted-rust-std-model
 		python3 application/project_vife_rows.py "$$src/value_information.rs"; \
 		python3 application/project_label_iterator.py "$$src/value_information.rs"; \
 		python3 application/project_record_split.py source "$$src" "$$rust_source"; \
+		$(if $(filter 1,$(PARSER_COVERAGE)),cmp "$$scratch/source.tar" "$(PROOF_DIR)/../original.tar";) \
+		$(call COVERAGE_SOURCE,$$scratch) \
 		cd "$$src/.."; \
 		$(CHARON) --start-from '{impl core::iter::traits::iterator::Iterator for crate::value_information::ValueLabels}::next' \
 			--start-from '{impl core::iter::traits::iterator::Iterator for crate::value_information::Units}::next' \
@@ -4076,6 +4137,8 @@ production-vif-observers: trusted-rust-std-model
 	python3 application/model_application_slice_first.py "$(PROOF_DIR)/VifObservers.lean"
 	python3 application/link_field_externals.py --assume-only "$(PROOF_DIR)/VifObservers.lean" application/TrustedProductionFieldSizeExternals.lean
 	$(CHECK) -R "$(PROOF_DIR)" -o "$(PROOF_DIR)/VifObservers.olean" "$(PROOF_DIR)/VifObservers.lean"
+	sed 's/^import VifeCatalog$$/import VifObservers/' application/ProductionOrthogonalVifeProof.lean > "$(PROOF_DIR)/OrthogonalOnObservers.lean"
+	$(CHECK) -R "$(PROOF_DIR)" -o "$(PROOF_DIR)/OrthogonalOnObservers.olean" "$(PROOF_DIR)/OrthogonalOnObservers.lean"
 	$(CHECK) -R application -o "$(PROOF_DIR)/ProductionVifObserversProof.olean" application/ProductionVifObserversProof.lean
 
 .PHONY: production-record-type-c

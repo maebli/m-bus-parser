@@ -11,10 +11,14 @@ def checked_source(path, expected):
 
 
 def project(product_path, template_path):
-    product = checked_source(product_path, "c1a80beec32c08a791964cc50544db19b36398adf3bf3da8e329b77a335ca3f0")
-    template = checked_source(template_path, "1fa1b9a7d38fa880d41db1cd2f106d721cee3c02f0ca7494f0ddd1b82d4900d3")
+    product = checked_source(
+        product_path, "c1a80beec32c08a791964cc50544db19b36398adf3bf3da8e329b77a335ca3f0"
+    )
+    template = checked_source(
+        template_path, "1fa1b9a7d38fa880d41db1cd2f106d721cee3c02f0ca7494f0ddd1b82d4900d3"
+    )
     marker = "impl<'a> AuthenticationHeader<'a> {"
-    product_header = product[:product.index(marker)]
+    product_header = product[: product.index(marker)]
     template_header, methods = template.split(marker)
     if product_header != template_header:
         raise ValueError("Authentication header definitions differ")
@@ -28,7 +32,9 @@ def project(product_path, template_path):
         if (low != 0 || high & 0xc1 != 0) && !Self::complete_tls_handshake(low, high, transport) {""",
     )
     locator = "    fn mac_length(control: u8)"
-    methods = methods.replace(locator, """    fn complete_tls_handshake(low: u8, high: u8, transport: &[u8]) -> bool {
+    methods = methods.replace(
+        locator,
+        """    fn complete_tls_handshake(low: u8, high: u8, transport: &[u8]) -> bool {
         if low != 1 || high & 0xc1 != 0 || transport.is_empty() {
             return false;
         }
@@ -43,10 +49,13 @@ def project(product_path, template_path):
         index < transport.len() && transport[index] & 0x1f == 13
     }
 
-""" + locator)
+"""
+        + locator,
+    )
     return product_header + marker + methods
 
 
 if __name__ == "__main__":
-    product_path, template_path = map(Path, sys.argv[1:])
+    product_path = Path(sys.argv[1])
+    template_path = Path(__file__).with_name("afl_template.rs")
     product_path.write_text(project(product_path, template_path))

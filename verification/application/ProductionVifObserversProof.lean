@@ -1,4 +1,4 @@
-import VifObservers
+import OrthogonalOnObservers
 
 open Aeneas Aeneas.Std Result WP m_bus_application_layer
 open m_bus_application_layer.value_information
@@ -302,6 +302,32 @@ theorem units_collected (decode : U8 → Bool → List value_information.Unit) (
   rw [← matched]
   exact collect_until_none _ _ (unit_next decode law) _
 
+open ProductionOrthogonalVife
+
+theorem labels_exact (value : ValueInformation) :
+    (do
+      let start ← value.labels
+      collectNext ValueLabels.Insts.CoreIterTraitsIteratorIteratorValueLabel.next start) ⦃ result =>
+        result.1 = value.head_labels.val ++ extensions predictedLabels value.orthogonal.val false ∧
+        labelValues predictedLabels result.2 = [] ⦄ := by
+  apply labels_collected
+  intro byte flag
+  apply spec_mono (ProductionOrthogonalVife.exact byte flag)
+  exact fun _ row => row.1
+
+theorem units_exact (value : ValueInformation) :
+    (do
+      let start ← value.units
+      collectNext Units.Insts.CoreIterTraitsIteratorIteratorUnit.next start) ⦃ result =>
+        result.1 = value.head_units.val ++ extensions predictedUnits value.orthogonal.val false ∧
+        unitValues predictedUnits result.2 = [] ⦄ := by
+  apply units_collected
+  intro byte flag
+  apply spec_mono (ProductionOrthogonalVife.exact byte flag)
+  exact fun _ row => row.2
+
+#print axioms labels_exact
+#print axioms units_exact
 #print axioms collect_exact
 #print axioms collect_until_none
 #print axioms labels_taken
