@@ -64,6 +64,7 @@ impl<'a> DataInformationFieldExtensions<'a> {
 
 impl Iterator for DataInformationFieldExtensions<'_> {
     type Item = DataInformationFieldExtension;
+    #[inline(never)]
     fn next(&mut self) -> Option<Self::Item> {
         let (head, tail) = self.0.split_first()?;
         self.0 = tail;
@@ -593,6 +594,7 @@ macro_rules! parse_year {
         }
     }};
 }
+#[inline(never)]
 fn bcd_to_value_internal(
     data: &[u8],
     num_digits: usize,
@@ -751,6 +753,7 @@ pub(crate) fn read_unsigned_integer(
     Ok(value)
 }
 
+#[inline(always)]
 fn integer_to_value_internal(data: &[u8], byte_size: usize, msb_first: bool) -> Data<'_> {
     let is_empty_integer = byte_size == 0;
     if is_empty_integer {
@@ -762,11 +765,12 @@ fn integer_to_value_internal(data: &[u8], byte_size: usize, msb_first: bool) -> 
 
     let field = &data[..byte_size];
     let byte_from_low = |index| {
-        if msb_first {
-            field[field.len() - 1 - index]
+        let offset = if msb_first {
+            field.len() - 1 - index
         } else {
-            field[index]
-        }
+            index
+        };
+        field.get(offset).copied().unwrap_or(0)
     };
 
     if byte_size > 8 {
@@ -786,18 +790,14 @@ fn integer_to_value_internal(data: &[u8], byte_size: usize, msb_first: bool) -> 
     }
 
     let mut data_value = 0i64;
-    let mut shift = 0;
+    let mut shift = 0u32;
     for index in 0..byte_size {
         data_value |= i64::from(byte_from_low(index)) << shift;
         shift += 8;
     }
 
-    let msb = (data_value >> (shift - 1)) & 1;
-    let data_value = if byte_size < 8 && msb == 1 {
-        -((data_value ^ (2i64.pow(shift) - 1)) + 1)
-    } else {
-        data_value
-    };
+    let padding = 64 - shift;
+    let data_value = (data_value << padding) >> padding;
 
     Data {
         value: Some(DataType::Number(data_value as f64)),

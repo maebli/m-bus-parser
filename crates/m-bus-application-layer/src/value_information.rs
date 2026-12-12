@@ -331,6 +331,7 @@ impl<'a> ValueInformationBlock<'a> {
     }
 }
 
+#[inline(never)]
 fn head_vif_info(
     vif: ValueInformationField,
     first_vife: Option<u8>,

@@ -112,7 +112,7 @@ impl<'a> Iterator for DataRecords<'a> {
     // Inlined, and every record is returned exactly as `DataRecord::parse`
     // produced it, never read in between: that lets the compiler build it
     // directly in the caller's slot instead of a local copy.
-    #[inline]
+    #[inline(always)]
     fn next(&mut self) -> Option<Self::Item> {
         while self.offset < self.data.len() {
             let dif = data_information::DataInformationField::from(*self.data.get(self.offset)?);
@@ -388,6 +388,7 @@ pub enum ControlInformation {
 }
 
 impl ControlInformation {
+    #[inline(always)]
     fn from(byte: u8) -> Result<Self, ApplicationLayerError> {
         use ApplicationProtocol as P;
         use Direction::{MasterToSlave, SlaveToMaster};
@@ -764,6 +765,7 @@ impl<'a> UserDataBlock<'a> {
     /// Fixed data structures, control messages, and encrypted payloads do not
     /// expose records. Decrypt an encrypted payload before parsing its records.
     #[must_use]
+    #[inline(always)]
     pub fn data_records(&self) -> Option<DataRecords<'a>> {
         match self {
             Self::VariableDataStructureWithLongTplHeader {
@@ -1042,6 +1044,7 @@ impl ShortTplHeader {
         ControlInformation::from(self.control_information).map(Direction::from)
     }
 
+    #[inline(never)]
     pub(crate) fn parse(
         data: &[u8],
         control_information: u8,
