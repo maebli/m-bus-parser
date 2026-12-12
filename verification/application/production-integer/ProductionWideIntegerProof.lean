@@ -10,24 +10,18 @@ private theorem byte_at (field : Slice U8) (index : Usize) (msbFirst : Bool)
     (inside : index.val < field.val.length) :
     proof_wide_byte field msbFirst index
       ⦃ value => (ordered field.val msbFirst)[index.val]? = some value ⦄ := by
-  cases msbFirst
-  · change Slice.index_usize field index ⦃ value => field.val[index.val]? = some value ⦄
-    apply spec_mono (Slice.index_usize_spec field index inside)
-    intro _ rfl
-    simp [inside]
-  · change (do
-      let last ← field.len - 1#usize
-      let mirrored ← last - index
-      Slice.index_usize field mirrored) ⦃ value => field.val.reverse[index.val]? = some value ⦄
-    apply spec_bind (Usize.sub_spec (by scalar_tac))
+  have atIndex (offset : Usize) :
+      core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice U8) field offset = ok (field.val[offset.val]?) := rfl
+  cases msbFirst <;> simp only [proof_wide_byte, ordered, Bool.false_eq_true, ↓reduceIte, Aeneas.Std.bind_assoc]
+  · simp [atIndex, inside, core.option.OptionShared0T.copied, core.option.Option.unwrap_or, spec_ok]
+  · apply spec_bind (Usize.sub_spec (by scalar_tac))
     rintro last ⟨lastEq, _⟩
     apply spec_bind (Usize.sub_spec (by scalar_tac))
     rintro mirrored ⟨mirroredEq, _⟩
     have indexEq : mirrored.val = field.val.length - 1 - index.val := by scalar_tac
     have bound : mirrored.val < field.val.length := by omega
-    apply spec_mono (Slice.index_usize_spec field mirrored bound)
-    intro _ rfl
-    rw [List.getElem?_reverse inside, ← indexEq, getElem?_pos field.val mirrored.val bound]
+    rw [List.getElem?_reverse inside, ← indexEq]
+    simp [atIndex, bound, core.option.OptionShared0T.copied, core.option.Option.unwrap_or, spec_ok]
 
 def appendByte (negative : Bool) (value : Float) (byte : U8) : Float :=
   let digit := if negative then 255 - byte.val else byte.val

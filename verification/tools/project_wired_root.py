@@ -15,7 +15,7 @@ if source.count(wired_marker) != 1 or source.count(wireless_marker) != 1:
 start = source.index(wired_marker)
 end = source.index(wireless_marker, start)
 wired = source[start:end]
-if hashlib.sha256(wired.encode()).hexdigest() != "4fc856c9df0ab35abcee184a733213b97a70772b83c634691f468c8d36dfe19b":
+if hashlib.sha256(wired.encode()).hexdigest() != "d5ca0a1fd2be344785c265be67904dd26b8f7b5362c65828b63bcac81d24f6ce":
     raise ValueError("Unexpected wired root constructor, callback, or assembly body")
 assembly_start = wired.index("    fn from_wired_frame_with(")
 wrappers = wired[:assembly_start]

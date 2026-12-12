@@ -52,6 +52,7 @@ macro_rules! unit {
 impl<'a> TryFrom<&'a [u8]> for ValueInformationBlock<'a> {
     type Error = DataInformationError;
 
+    #[inline(always)]
     fn try_from(data: &'a [u8]) -> Result<Self, DataInformationError> {
         let vif =
             ValueInformationField::from(*data.first().ok_or(DataInformationError::DataTooShort)?);
@@ -331,7 +332,6 @@ impl<'a> ValueInformationBlock<'a> {
     }
 }
 
-#[inline(never)]
 fn head_vif_info(
     vif: ValueInformationField,
     first_vife: Option<u8>,
@@ -1418,6 +1418,7 @@ impl<'a> ValueInformation<'a> {
 }
 impl<'a> TryFrom<&ValueInformationBlock<'a>> for ValueInformation<'a> {
     type Error = DataInformationError;
+    #[inline]
     fn try_from(block: &ValueInformationBlock<'a>) -> Result<Self, Self::Error> {
         let coding = ValueInformationCoding::from(&block.value_information);
         let ext = block.value_information_extension.clone();

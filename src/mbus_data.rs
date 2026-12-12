@@ -41,6 +41,7 @@ impl<'a, F> MbusData<'a, F> {
 impl<'a> TryFrom<&'a [u8]> for MbusData<'a, frames::WiredFrame<'a>> {
     type Error = MbusError;
 
+    #[inline]
     fn try_from(data: &'a [u8]) -> Result<Self, Self::Error> {
         Ok(Self::from_wired_frame_with(
             frames::WiredFrame::try_from(data)?,

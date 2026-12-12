@@ -61,12 +61,12 @@ def outline_narrow(path):
     head, body = source[:start], source[start:]
     definition, after = body.split("\n}\n", 1)
     start = definition.index("    let field = &data[..byte_size];")
-    split = definition.index("    let msb =")
+    split = definition.index("    let padding =")
     packing, tail = definition[start:split], definition[split:]
-    if "    let mut data_value = 0i64;" not in packing or "    let mut shift = 0;" not in packing:
+    if "    let mut data_value = 0i64;" not in packing or "    let mut shift = 0u32;" not in packing:
         raise ValueError("Unexpected integer packing state")
     cast = "DataType::Number(data_value as f64)"
-    if tail.count(cast) != 1 or tail.count("2i64.pow(shift)") != 1:
+    if tail.count(cast) != 1 or tail.count("(data_value << padding) >> padding") != 1:
         raise ValueError("Unexpected integer sign or binary64 conversion")
     tail = tail.replace(cast, "DataType::Number(proof_narrow_float(data_value))")
     helpers = """

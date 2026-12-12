@@ -5,6 +5,7 @@ import sys
 if sys.argv[1] == "--sensor-table-check":
     source = Path(sys.argv[2]).read_bytes()
     expected = {
+        "a1fd5803284678c8ee1cb0fc56b79e4d650603be5438af1df00f8c280f809c8e",
         "27c2ab9824430a6b71250b36cad74084d033835fe68b6fe32f883ed366a5b13d",
         "a92b0583303a699c8969e0994c8fe543ea221e0ec4411ea3198627821f5c5ad7",
         "939366d3ee72bf85291f295d11ff63b5df2dd494b35d13c14fe2c657fec13c74",

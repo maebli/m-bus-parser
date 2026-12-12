@@ -7,9 +7,6 @@ open Aeneas Aeneas.Std Result
 
 namespace m_bus_application_layer
 
-def core.num.I64.pow (base : I64) (exp : U32) : Result I64 :=
-  IScalar.tryMk .I64 (base.val ^ exp.val)
-
 namespace data_information
 
 def proof_narrow_float (value : I64) : Result Float := ok value.val.toInt64.toFloat

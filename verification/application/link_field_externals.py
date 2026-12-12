@@ -10,7 +10,6 @@ EXTERNAL_SIGNATURES = (
     "axiom F64.Insts.CoreConvertFromF32.from : F32 → Result F64",
     "axiom core.f32.F32.from_be_bytes : Array Std.U8 4#usize → Result F32",
     "axiom core.f32.F32.from_le_bytes : Array Std.U8 4#usize → Result F32",
-    "axiom core.num.I64.pow : Std.I64 → Std.U32 → Result Std.I64",
     "axiom core.slice.Slice.first {T : Type _} : Slice T → Result (Option T)",
     "axiom data_information.proof_bcd_signed_number : Std.U64 → Std.I32 → Result F64",
     "axiom data_information.proof_bcd_float_sign : F64 → Std.I32 → Result F64",
@@ -84,7 +83,7 @@ def link_real32(model, implementations):
 def link_wired_integers(model, implementations):
     definitions = declarations(implementations, "def")
     required = {
-        "core.num.I64.pow", "data_information.proof_wide_sign", "data_information.proof_float_zero",
+        "data_information.proof_wide_sign", "data_information.proof_float_zero",
         "data_information.proof_wide_step", "data_information.proof_narrow_float",
     }
     if definitions.keys() != required:

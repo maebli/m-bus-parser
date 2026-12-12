@@ -259,7 +259,7 @@ narrow-packing: binary-integer
 	@test -n "$(NARROW_PACKING_SOURCE)" || { echo 'Set NARROW_PACKING_SOURCE to the production data_information.rs'; exit 1; }
 	python3 application/project_narrow_packing.py "$(NARROW_PACKING_SOURCE)" "$(PROOF_DIR)/binary_packing_probe.rs"
 	"$(AENEAS_HOME)/charon" rustc --preset aeneas --sysroot default --start-from crate::narrow_packing \
-		--include '{impl core::convert::From<u8> for i64}::from' \
+		--include 'core::option::_::copied' --include '{impl core::convert::From<u8> for i64}::from' \
 		--dest-file "$(PROOF_DIR)/narrow_packing.llbc" -- --crate-type lib "$(PROOF_DIR)/binary_packing_probe.rs"
 	$(EXTRACT) "$(PROOF_DIR)/narrow_packing.llbc"
 	$(CHECK) -R "$(PROOF_DIR)" -o "$(PROOF_DIR)/NarrowPacking.olean" "$(PROOF_DIR)/NarrowPacking.lean"
@@ -357,7 +357,7 @@ production-integer: integer-wire-math
 		$(CHARON) --start-from crate::data_information::integer_to_value_internal \
 			--opaque crate::data_information::proof_float_zero --opaque crate::data_information::proof_wide_step \
 			--opaque crate::data_information::proof_wide_sign --opaque crate::data_information::proof_narrow_float \
-			--include '{impl core::convert::From<u8> for i64}::from' \
+			--include 'core::option::_::copied' --include '{impl core::convert::From<u8> for i64}::from' \
 			--include 'core::ops::bit::_::bitand' --include 'core::ops::bit::_::shr' \
 			--dest-file "$(PROOF_DIR)/production_integer.llbc" -- --lib --locked --no-default-features
 	mkdir -p "$(PROOF_DIR)/ProductionInteger"
