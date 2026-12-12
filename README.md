@@ -7,7 +7,7 @@
 [![Documentation](https://docs.rs/m-bus-parser/badge.svg)](https://docs.rs/m-bus-parser)
 [![Build Status](https://github.com/maebli/m-bus-parser/actions/workflows/rust.yml/badge.svg)](https://github.com/maebli/m-bus-parser/actions/workflows/rust.yml)
 [![Parser resources](https://github.com/maebli/m-bus-parser/actions/workflows/parser-resources.yml/badge.svg)](https://maebli.github.io/m-bus-parser/dev/bench/)
-[![Estimated Lean proof coverage: 85–95%](https://img.shields.io/badge/Lean_proof_coverage-est._85%E2%80%9395%25-blue)](https://github.com/maebli/m-bus-parser/tree/main/verification)
+[![Lean parsing and record traversal in all four profiles](https://img.shields.io/badge/Lean_traversal-4%2F4_profiles-brightgreen)](#lean-verification)
 
 *For contributing see [CONTRIBUTING.md](./CONTRIBUTING.md), for change history see [CHANGELOG.md](./CHANGELOG.md).*
 
@@ -43,6 +43,30 @@ measurement method and local command are documented in
 [`benches/parser-resources/`](./benches/parser-resources/).
 
 ---
+
+## Lean verification
+
+Lean verifies parsing and record traversal for **every input in all four profiles**.
+Each profile combines legacy M-Bus or OMS Gen5 with one of two record layouts
+(extensions first or plaintext first).
+
+- The [wired parser](./verification/wired/ProductionWiredParseAndTraverseProof.lean)
+  and [wireless parser](./verification/wireless/ProductionWirelessParseAndTraverseProof.lean)
+  return a packet or an error for every byte sequence.
+- If strict parsing accepts a packet, compatible parsing returns the same packet.
+- If a packet contains a record stream, iteration reaches the end of the stream
+  and yields at most one item per input byte. Items can include record errors.
+- The wireless proof also covers CRC-free input and normalization with any buffer size.
+
+These guarantees apply to the extracted Lean models. They rely on the Rust source
+transformations and extraction. They do not establish the accuracy of every decoded
+value or the correctness of decryption.
+
+To check all four profiles, use the [pinned Lean version](./verification/lean-toolchain)
+and set `AENEAS_HOME` to the Aeneas bundle named in the [Makefile](./verification/Makefile).
+Run `make -C verification production-parser-traversal-matrix` from the repository root.
+The build extracts the Rust sources from Git `HEAD` and rejects any axiom beyond
+`propext`, `Classical.choice`, and `Quot.sound` in the two `public_entries` theorems.
 
 ## Deployments
 

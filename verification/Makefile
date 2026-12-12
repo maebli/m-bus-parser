@@ -23,6 +23,10 @@ WIRELESS_ROOT_PROFILE_FEATURES += --features oms-gen5
 WIRELESS_ROOT_RESET_PROOF = -e 's/^def allowsEmptyReset : Bool := false$$/def allowsEmptyReset : Bool := true/'
 endif
 
+ifeq ($(PRODUCTION_WIRELESS_TYPE_C_TRAVERSAL),1)
+PRODUCTION_WIRELESS_PARSE_AND_TRAVERSE := 1
+endif
+
 ifeq ($(PRODUCTION_WIRELESS_PARSE_AND_TRAVERSE),1)
 PRODUCTION_WIRELESS_ROOT_MESSAGE_TOTAL ?= 1
 PRODUCTION_WIRELESS_ROOT_RECORDS ?= 1
@@ -702,11 +706,7 @@ $(call CHECK_FORMAT_MODULE,$(1),ProductionFormatVifTotalProof)
 endef
 
 define CHECK_WIRELESS_HEADER_TOTAL
-sed 's/^import ProductionConsumption$$/import ProductionWirelessRoot/' application/ProductionRawHeaderProof.lean > "$(PROOF_DIR)/RawHeaderOnFormatMessage.lean"
-python3 application/project_record_len.py proof-dife "$(PROOF_DIR)/RawHeaderOnFormatMessage.lean"
-$(call CHECK_FORMAT_MODULE,ProductionWirelessRoot,RawHeaderOnFormatMessage)
-sed 's/^import RawHeaderOnIterator$$/import RawHeaderOnFormatMessage/' application/ProductionDifeLengthProof.lean > "$(PROOF_DIR)/DifeLengthOnFormatMessage.lean"
-$(call CHECK_FORMAT_MODULE,ProductionWirelessRoot,DifeLengthOnFormatMessage)
+$(if $(filter 1,$(PRODUCTION_WIRELESS_TYPE_C_TRAVERSAL)),,$(call CHECK_UNSIGNED_HEADER,ProductionWirelessRoot))
 sed 's/^import ProductionRawHeaderProof$$/import RawHeaderOnFormatMessage/' application/ProductionHeaderExtensionProof.lean > "$(PROOF_DIR)/HeaderExtensionOnFormatMessage.lean"
 python3 application/project_record_scan.py header "$(PROOF_DIR)/HeaderExtensionOnFormatMessage.lean"
 $(call CHECK_FORMAT_MODULE,ProductionWirelessRoot,HeaderExtensionOnFormatMessage)
@@ -778,6 +778,8 @@ sed 's/^import RecordMetadataIterator$$/import $(1)/' application/RecordRelabelP
 $(call CHECK_FORMAT_MODULE,$(1),RelabelOn$(2))
 sed 's/^import WiredRootAssembly$$/import $(1)/' wired/ProductionWiredFieldExtent.lean > "$(PROOF_DIR)/FieldExtentOn$(2).lean"
 $(call CHECK_FORMAT_MODULE,$(1),FieldExtentOn$(2))
+$(if $(filter 1,$(PRODUCTION_WIRELESS_TYPE_C_TRAVERSAL)),sed 's/^import ProductionWiredFieldExtent$$/import FieldExtentOn$(2)/' wired/ProductionContextualFieldExtent.lean > "$(PROOF_DIR)/ProductionContextualFieldExtent.lean")
+$(if $(filter 1,$(PRODUCTION_WIRELESS_TYPE_C_TRAVERSAL)),$(call CHECK_FORMAT_MODULE,$(1),ProductionContextualFieldExtent))
 sed -e 's/^import ProductionWiredFieldExtent$$/import FieldExtentOn$(2)/' \
     -e 's/^import RecordIteratorRunOnRoot$$/import RecordIteratorRun$(2)/' \
     -e 's/^import RecordIteratorClosureOnRoot$$/import RecordIteratorClosure$(2)/' \
@@ -786,6 +788,7 @@ sed -e 's/^import ProductionWiredFieldExtent$$/import FieldExtentOn$(2)/' \
     -e 's/^import RecordLabelsOnRootRecords$$/import RecordLabelsOn$(2)/' \
     -e 's/^import RelabelOnRootRecords$$/import RelabelOn$(2)/' \
     application/ProductionRecordCompleteRunProof.lean > "$(PROOF_DIR)/RecordCompleteRunOn$(2).lean"
+$(if $(filter 1,$(PRODUCTION_WIRELESS_TYPE_C_TRAVERSAL)),python3 application/project_contextual_record_run.py traversal "$(PROOF_DIR)/RecordCompleteRunOn$(2).lean")
 $(call CHECK_FORMAT_MODULE,$(1),RecordCompleteRunOn$(2))
 endef
 
@@ -1141,31 +1144,34 @@ WIRED_ROOT_TRANSPORT_OUTLINE = python3 core/outline_manufacturer_char.py "$$proj
 WIRED_ROOT_TRANSPORT_PROJECT = --transport-helpers
 endif
 
-define CHECK_WIRED_TYPE_C_MODULES
-sed 's/^import ProductionConsumption$$/import WiredRootAssembly/' application/ProductionRawHeaderProof.lean > "$(PROOF_DIR)/RawHeaderOnFormatMessage.lean"
+define CHECK_UNSIGNED_HEADER
+sed 's/^import ProductionConsumption$$/import $(1)/' application/ProductionRawHeaderProof.lean > "$(PROOF_DIR)/RawHeaderOnFormatMessage.lean"
 python3 application/project_record_len.py proof-dife "$(PROOF_DIR)/RawHeaderOnFormatMessage.lean"
-$(call CHECK_FORMAT_MODULE,WiredRootAssembly,RawHeaderOnFormatMessage)
+$(call CHECK_FORMAT_MODULE,$(1),RawHeaderOnFormatMessage)
 sed 's/^import RawHeaderOnIterator$$/import RawHeaderOnFormatMessage/' application/ProductionDifeLengthProof.lean > "$(PROOF_DIR)/DifeLengthOnFormatMessage.lean"
-$(call CHECK_FORMAT_MODULE,WiredRootAssembly,DifeLengthOnFormatMessage)
-sed 's/^import FieldEncoding$$/import WiredRootAssembly/' application/ProductionFieldEncodingProof.lean > "$(PROOF_DIR)/TypeCDispatchOnContext.lean"
-$(call CHECK_FORMAT_MODULE,WiredRootAssembly,TypeCDispatchOnContext)
-sed 's/^import ProductionUnsignedField$$/import WiredRootAssembly/' application/ProductionUnsignedIntegerProof.lean > "$(PROOF_DIR)/TypeCReaderOnContext.lean"
-$(call CHECK_FORMAT_MODULE,WiredRootAssembly,TypeCReaderOnContext)
-sed 's/^import ProductionTypeCRecord$$/import WiredRootAssembly/' application/ProductionUnsignedSelectorProof.lean > "$(PROOF_DIR)/ProductionUnsignedSelectorProof.lean"
-$(call CHECK_FORMAT_MODULE,WiredRootAssembly,ProductionUnsignedSelectorProof)
-sed 's/^import ProductionTypeCRecord$$/import WiredRootAssembly/' application/ProductionUnsignedContextProof.lean > "$(PROOF_DIR)/ProductionUnsignedContextProof.lean"
-$(call CHECK_FORMAT_MODULE,WiredRootAssembly,ProductionUnsignedContextProof)
-sed 's/^import DifeLengthOnTypeC$$/import DifeLengthOnFormatMessage/' application/ProductionUnsignedAccessorProof.lean > "$(PROOF_DIR)/ProductionUnsignedAccessorProof.lean"
-$(call CHECK_FORMAT_MODULE,WiredRootAssembly,ProductionUnsignedAccessorProof)
+$(call CHECK_FORMAT_MODULE,$(1),DifeLengthOnFormatMessage)
 endef
 
-ifeq ($(PRODUCTION_WIRED_TYPE_C),1)
-WIRED_TYPE_C_PROJECTION = rust_source=$$("$(AENEAS_HOME)/charon" toolchain-path)/lib/rustlib/src/rust/library/core/src; \
-		src="$$projection/crates/m-bus-application-layer/src"; \
+define CHECK_TYPE_C_MODULES
+$(call CHECK_UNSIGNED_HEADER,$(1))
+sed 's/^import FieldEncoding$$/import $(1)/' application/ProductionFieldEncodingProof.lean > "$(PROOF_DIR)/TypeCDispatchOnContext.lean"
+$(call CHECK_FORMAT_MODULE,$(1),TypeCDispatchOnContext)
+sed 's/^import ProductionUnsignedField$$/import $(1)/' application/ProductionUnsignedIntegerProof.lean > "$(PROOF_DIR)/TypeCReaderOnContext.lean"
+$(call CHECK_FORMAT_MODULE,$(1),TypeCReaderOnContext)
+sed 's/^import ProductionTypeCRecord$$/import $(1)/' application/ProductionUnsignedSelectorProof.lean > "$(PROOF_DIR)/ProductionUnsignedSelectorProof.lean"
+$(call CHECK_FORMAT_MODULE,$(1),ProductionUnsignedSelectorProof)
+sed 's/^import ProductionTypeCRecord$$/import $(1)/' application/ProductionUnsignedContextProof.lean > "$(PROOF_DIR)/ProductionUnsignedContextProof.lean"
+$(call CHECK_FORMAT_MODULE,$(1),ProductionUnsignedContextProof)
+sed 's/^import DifeLengthOnTypeC$$/import DifeLengthOnFormatMessage/' application/ProductionUnsignedAccessorProof.lean > "$(PROOF_DIR)/ProductionUnsignedAccessorProof.lean"
+$(call CHECK_FORMAT_MODULE,$(1),ProductionUnsignedAccessorProof)
+endef
+
+ROOT_TYPE_C_PROJECTION = rust_source=$$("$(AENEAS_HOME)/charon" toolchain-path)/lib/rustlib/src/rust/library/core/src; \
+		src="$(1)/crates/m-bus-application-layer/src"; \
 		python3 application/project_unsigned_fold.py "$$src/data_information.rs" "$$rust_source"; \
 		python3 application/project_unsigned_record_selector.py "$$src/data_record.rs" "$$src/value_information.rs" "$$rust_source"; \
-		cat tools/wired_unsigned_integer_value.rs >> "$$projection/src/mbus_data.rs";
-WIRED_TYPE_C_FLAGS = --start-from crate::mbus_data::proof_wired_unsigned_integer_value \
+		cat tools/wired_unsigned_integer_value.rs >> "$(1)/src/mbus_data.rs";
+ROOT_TYPE_C_FLAGS = --start-from crate::mbus_data::proof_wired_unsigned_integer_value \
 			--include 'm_bus_application_layer::data_record::_::unsigned_integer_value' \
 			--include 'm_bus_application_layer::data_record::_::proof_parse_contextual_field' \
 			--include 'm_bus_application_layer::data_record::_::uses_unsigned_integers' \
@@ -1174,6 +1180,13 @@ WIRED_TYPE_C_FLAGS = --start-from crate::mbus_data::proof_wired_unsigned_integer
 			--include m_bus_application_layer::data_information::read_unsigned_integer \
 			--opaque m_bus_application_layer::data_information::proof_unsigned_integer_float \
 			--include 'core::iter::traits::double_ended::DoubleEndedIterator::rfold'
+ifeq ($(PRODUCTION_WIRED_TYPE_C),1)
+WIRED_TYPE_C_PROJECTION = $(call ROOT_TYPE_C_PROJECTION,$$projection)
+WIRED_TYPE_C_FLAGS = $(ROOT_TYPE_C_FLAGS)
+endif
+ifeq ($(PRODUCTION_WIRELESS_TYPE_C_TRAVERSAL),1)
+WIRELESS_TYPE_C_PROJECTION = $(call ROOT_TYPE_C_PROJECTION,$$scratch)
+WIRELESS_TYPE_C_FLAGS = $(ROOT_TYPE_C_FLAGS)
 endif
 
 WIRED_TRAVERSALS := wired-legacy-extensions-first wired-legacy-plaintext-first \
@@ -1182,8 +1195,13 @@ WIRED_TRAVERSALS := wired-legacy-extensions-first wired-legacy-plaintext-first \
 .PHONY: production-wired-type-c-matrix $(WIRED_TRAVERSALS)
 production-wired-type-c-matrix: $(WIRED_TRAVERSALS)
 
+.PHONY: production-parser-traversal-matrix profile-traversal
+PARSER_PROFILE_TARGET := $(if $(filter 1,$(PARSER_COVERAGE)),profile-coverage,production-wired-type-c-traversal)
+production-parser-traversal-matrix: PARSER_PROFILE_TARGET := profile-traversal
+production-parser-traversal-matrix: $(WIRED_TRAVERSALS)
+
 $(WIRED_TRAVERSALS):
-	LEAN_PATH="$(PROOF_DIR)/$@:$$LEAN_PATH" $(MAKE) $(if $(filter 1,$(PARSER_COVERAGE)),profile-coverage,production-wired-type-c-traversal) \
+	LEAN_PATH="$(PROOF_DIR)/$@:$$LEAN_PATH" $(MAKE) $(PARSER_PROFILE_TARGET) \
 		PRODUCTION_PARSER_ROOT="$(or $(PRODUCTION_PARSER_ROOT),$(abspath ..))" \
 		PROOF_DIR="$(PROOF_DIR)/$@" \
 		PRODUCTION_WIRED_OMS_GEN5=$(if $(filter wired-gen5-%,$@),1,0) \
@@ -1198,11 +1216,12 @@ define CHECK_COVERAGE
 		$(CHECK) --stdin > "$(PROOF_DIR)/references.tsv" || { cat "$(PROOF_DIR)/references.tsv"; exit 1; }
 endef
 
-profile-coverage: production-wired-type-c-traversal
+profile-traversal: production-wired-type-c-traversal
+	LEAN_PATH="$(PROOF_DIR)/wireless:$$LEAN_PATH" $(MAKE) $(if $(filter 1,$(PARSER_COVERAGE)),wireless-coverage,production-wireless-type-c-traversal) \
+		PROOF_DIR="$(PROOF_DIR)/wireless" PRODUCTION_WIRELESS_OMS_GEN5=$(PRODUCTION_WIRED_OMS_GEN5)
+
+profile-coverage: profile-traversal
 	$(call CHECK_COVERAGE,ProductionWiredParseAndTraverseProof ProductionUnsignedAccessorProof)
-	LEAN_PATH="$(PROOF_DIR)/wireless:$$LEAN_PATH" $(MAKE) wireless-coverage \
-		PROOF_DIR="$(PROOF_DIR)/wireless" PRODUCTION_WIRELESS_OMS_GEN5=$(PRODUCTION_WIRED_OMS_GEN5) \
-		PRODUCTION_WIRELESS_ROOT_ELL=1 PRODUCTION_WIRELESS_ROOT_NORMALIZATION=1 PRODUCTION_ROOT_APPLICATION=1
 	LEAN_PATH="$(PROOF_DIR)/observers:$$LEAN_PATH" $(MAKE) observer-coverage \
 		PROOF_DIR="$(PROOF_DIR)/observers" PRODUCTION_SENSOR_OMS=$(PRODUCTION_WIRED_OMS_GEN5) \
 		PRODUCTION_APPLICATION_CRATE="$(PRODUCTION_PARSER_ROOT)/crates/m-bus-application-layer"
@@ -1224,8 +1243,18 @@ coverage-report: tools
 observer-coverage: production-vif-observers
 	$(call CHECK_COVERAGE,ProductionVifObserversProof)
 
-wireless-coverage: production-wireless-root-link
-	$(call CHECK_COVERAGE,ProductionWirelessStrictHandoffProof ProductionWirelessNoTransportProof ProductionWirelessNormalizedRootProof)
+.PHONY: production-wireless-handoff
+production-wireless-handoff:
+	$(MAKE) production-wireless-root-link PRODUCTION_WIRELESS_ROOT_MESSAGE_TOTAL=1 \
+		PRODUCTION_PARSER_ROOT="$(or $(PRODUCTION_PARSER_ROOT),$(abspath ..))"
+
+.PHONY: production-wireless-type-c-traversal
+production-wireless-type-c-traversal:
+	$(MAKE) production-wireless-root-link PRODUCTION_WIRELESS_TYPE_C_TRAVERSAL=1 \
+		PRODUCTION_PARSER_ROOT="$(or $(PRODUCTION_PARSER_ROOT),$(abspath ..))"
+
+wireless-coverage: production-wireless-type-c-traversal
+	$(call CHECK_COVERAGE,ProductionWirelessParseAndTraverseProof ProductionUnsignedAccessorProof ProductionWirelessNoTransportProof)
 
 .PHONY: production-wired-type-c-traversal
 production-wired-type-c-traversal:
@@ -1310,7 +1339,7 @@ ifeq ($(PRODUCTION_WIRED_DECRYPT),1)
 endif
 	$(CHECK) -Dlinter.style.nameCheck=false -R "$(PROOF_DIR)" -o "$(PROOF_DIR)/WiredRootAssembly.olean" "$(PROOF_DIR)/WiredRootAssembly.lean"
 ifeq ($(PRODUCTION_WIRED_TYPE_C),1)
-	$(call CHECK_WIRED_TYPE_C_MODULES)
+	$(call CHECK_TYPE_C_MODULES,WiredRootAssembly)
 endif
 ifneq ($(PRODUCTION_WIRED_TYPE_C)$(PRODUCTION_WIRED_TYPE_C_TRAVERSAL),1)
 ifneq ($(filter 1,$(PRODUCTION_WIRED_CLOCK) $(PRODUCTION_WIRED_BCD_VALUES)),)
@@ -1593,7 +1622,7 @@ ifeq ($(PRODUCTION_WIRED_CLOCK)$(PRODUCTION_WIRED_MESSAGE_TOTAL)$(PRODUCTION_WIR
 	$(CHECK) -R application -o "$(PROOF_DIR)/ProductionMessageClosureProof.olean" application/ProductionMessageClosureProof.lean
 	$(CHECK) -R wired -o "$(PROOF_DIR)/ProductionWiredAllReturnProof.olean" wired/ProductionWiredAllReturnProof.lean
 	$(CHECK) -R application -o "$(PROOF_DIR)/ProductionStrictAdmission.olean" application/ProductionStrictAdmission.lean
-	$(CHECK) -R wired wired/ProductionWiredStrictAdmission.lean
+	$(CHECK) -R wired -o "$(PROOF_DIR)/ProductionWiredStrictAdmission.olean" wired/ProductionWiredStrictAdmission.lean
 	$(CHECK) -R wired wired/ProductionWiredOutcomeProof.lean
 endif
 	$(CHECK) -R wired wired/ProductionWiredAsciiFormatProof.lean
@@ -1853,7 +1882,7 @@ WIRELESS_MESSAGE_FLAGS += --include 'm_bus_application_layer::_::is_encrypted' \
 WIRELESS_MESSAGE_PROJECTION += $(PRODUCTION_FORMAT_PROJECTION) $(call ROOT_FIELD_PROJECTION,$$scratch) \
     python3 application/outline_compact_message.py "$$scratch/crates/m-bus-application-layer/src/application_message.rs";
 WIRELESS_MESSAGE_FLAGS += $(call ROOT_RECORD_METADATA_FLAGS,--include m_bus_application_layer::data_information::DataType) \
-    $(if $(filter 1,$(PRODUCTION_WIRELESS_ROOT_MARKERS)),,$(call ROOT_FIELD_FLAGS,--opaque,--opaque,--opaque)) \
+    $(call ROOT_FIELD_FLAGS,--include,--include,--include) \
     --include 'm_bus_application_layer::application_message::_::proof_compact_payload' \
     --include m_bus_application_layer::compact::CompactFrame --include 'm_bus_application_layer::application_message::_::proof_format_payload' \
     --include 'm_bus_application_layer::compact::_::parse' --include m_bus_application_layer::compact::FormatFrame \
@@ -1893,12 +1922,19 @@ else
 WIRELESS_FIXED_INTEGER_SCOPE = --opaque
 endif
 
+ifneq ($(PRODUCTION_WIRELESS_TYPE_C_TRAVERSAL),1)
+WIRELESS_SIGNED_SAMPLES = ProcessedOnWirelessInteger RelabelOnWirelessInteger PrimaryOnWirelessInteger SignedSampleOnWireless
+endif
+
 ifeq ($(PRODUCTION_WIRELESS_ROOT_DIF),1)
 ifeq ($(PRODUCTION_WIRELESS_ROOT_MARKERS),1)
 PRODUCTION_MESSAGE_FORMAT_METADATA ?= 1
 WIRELESS_MARKER_PROJECTION = $(call ROOT_RELABEL_PROJECTION,$$scratch) $(if $(filter 1,$(PRODUCTION_WIRELESS_ROOT_MESSAGE_TOTAL)),,$(PRODUCTION_RECORD_METADATA_PROJECTION) $(call ROOT_FIELD_PROJECTION,$$scratch))
 WIRELESS_MARKER_FLAGS = $(call ROOT_RECORD_METADATA_FLAGS,--include m_bus_application_layer::data_information::DataType) \
-	--include 'm_bus_application_layer::data_record::_::parse' --include 'core::option::_::map_or' $(call ROOT_FIELD_FLAGS,$(WIRELESS_FIXED_INTEGER_SCOPE),$(WIRELESS_BCD_TAIL_SCOPE),$(WIRELESS_VARIABLE_INTEGER_SCOPE))
+	--include 'm_bus_application_layer::data_record::_::parse' --include 'core::option::_::map_or'
+ifneq ($(PRODUCTION_WIRELESS_ROOT_MESSAGE_TOTAL),1)
+WIRELESS_MARKER_FLAGS += $(call ROOT_FIELD_FLAGS,$(WIRELESS_FIXED_INTEGER_SCOPE),$(WIRELESS_BCD_TAIL_SCOPE),$(WIRELESS_VARIABLE_INTEGER_SCOPE))
+endif
 else
 WIRELESS_DIF_SOURCE = python3 application/project_relabel.py "$$scratch/crates/m-bus-application-layer/src/data_record.rs"; \
 	python3 application/project_record_split.py source-raw "$$scratch/crates/m-bus-application-layer/src" "$$("$(AENEAS_HOME)/charon" toolchain-path)/lib/rustlib/src/rust/library/core/src"; \
@@ -1943,7 +1979,7 @@ production-wireless-root-link: $(if $(filter 1,$(PRODUCTION_WIRELESS_ROOT_BCD_VA
 		tar -xf "$$scratch/product.tar" -C "$$scratch"; \
 		$(WIRELESS_ROOT_NORMALIZATION_PROJECTION) \
 		python3 core/outline_manufacturer_char.py "$$scratch/crates/m-bus-core/src/lib.rs"; \
-		$(WIRELESS_ROOT_ELL_PROJECTION) $(call ROOT_APPLICATION_PROJECTION,$$scratch,$(WIRELESS_ROOT_TRANSPORT_PROJECT)) $(WIRELESS_MESSAGE_PROJECTION) $(WIRELESS_AFL_PROJECTION) $(WIRELESS_DECRYPT_PROJECTION) $(WIRELESS_MODE13_PROJECTION) $(WIRELESS_ROOT_ITERATOR_PROJECTION) $(WIRELESS_DIF_SOURCE) $(WIRELESS_MARKER_PROJECTION) \
+		$(WIRELESS_ROOT_ELL_PROJECTION) $(call ROOT_APPLICATION_PROJECTION,$$scratch,$(WIRELESS_ROOT_TRANSPORT_PROJECT)) $(WIRELESS_MESSAGE_PROJECTION) $(WIRELESS_AFL_PROJECTION) $(WIRELESS_DECRYPT_PROJECTION) $(WIRELESS_MODE13_PROJECTION) $(WIRELESS_ROOT_ITERATOR_PROJECTION) $(WIRELESS_DIF_SOURCE) $(WIRELESS_MARKER_PROJECTION) $(WIRELESS_TYPE_C_PROJECTION) \
 		$(if $(filter 1,$(PARSER_COVERAGE)),cmp "$$scratch/product.tar" "$(PROOF_DIR)/../original.tar";) \
 		$(call COVERAGE_SOURCE,$$scratch) \
 		cd "$$scratch"; \
@@ -1951,7 +1987,7 @@ production-wireless-root-link: $(if $(filter 1,$(PRODUCTION_WIRELESS_ROOT_BCD_VA
 			--start-from '{impl core::convert::TryFrom for crate::mbus_data::MbusData}::try_from' \
 			$(WIRELESS_ROOT_NORMALIZATION_FLAGS) --start-from 'crate::mbus_data::_::from_crc_free' --start-from 'crate::mbus_data::_::require_application' \
 			--opaque 'crate::mbus_data::{impl core::convert::TryFrom<_> for crate::mbus_data::MbusData<wired_mbus_link_layer::WiredFrame>}::try_from' \
-			$(WIRELESS_ROOT_ASSEMBLY_FLAGS) $(WIRELESS_ROOT_TRANSPORT_FLAGS) $(WIRELESS_ROOT_ITERATOR_FLAGS) $(WIRELESS_DIF_FLAGS) $(WIRELESS_MARKER_FLAGS) $(ROOT_APPLICATION_FLAGS) $(WIRELESS_AFL_FLAGS) $(WIRELESS_MESSAGE_FLAGS) $(WIRELESS_DECRYPT_FLAGS) $(WIRELESS_MODE13_FLAGS) --opaque m_bus_application_layer --opaque wired_mbus_link_layer \
+			$(WIRELESS_TYPE_C_FLAGS) $(WIRELESS_ROOT_ASSEMBLY_FLAGS) $(WIRELESS_ROOT_TRANSPORT_FLAGS) $(WIRELESS_ROOT_ITERATOR_FLAGS) $(WIRELESS_DIF_FLAGS) $(WIRELESS_MARKER_FLAGS) $(ROOT_APPLICATION_FLAGS) $(WIRELESS_AFL_FLAGS) $(WIRELESS_MESSAGE_FLAGS) $(WIRELESS_DECRYPT_FLAGS) $(WIRELESS_MODE13_FLAGS) --opaque m_bus_application_layer --opaque wired_mbus_link_layer \
 			--opaque 'm_bus_core::proof_char_from_byte' --include 'm_bus_core::*' --include 'wireless_mbus_link_layer::*' \
 			--include 'core::ops::range::RangeInclusive' --include 'core::ops::range::_::contains' \
 			--include 'core::ops::range::_::start_bound' --include 'core::ops::range::_::end_bound' \
@@ -1983,6 +2019,9 @@ ifeq ($(PRODUCTION_WIRELESS_ROOT_AFL),1)
 ifneq ($(filter 1,$(PRODUCTION_WIRELESS_ROOT_DECRYPT) $(PRODUCTION_WIRELESS_ROOT_MODE13)),)
 	python3 wireless/rebind_decrypt_status.py "$(PROOF_DIR)/ProductionWirelessRoot.lean"
 endif
+ifeq ($(PRODUCTION_WIRELESS_TYPE_C_TRAVERSAL),1)
+	python3 application/link_field_externals.py --wired-unsigned-float "$(PROOF_DIR)/ProductionWirelessRoot.lean" application/UnsignedFieldFloat.lean
+endif
 	python3 application/model_fixed_chunks.py "$(PROOF_DIR)/ProductionWirelessRoot.lean" --parser-root --wireless-root
 ifeq ($(PRODUCTION_WIRELESS_ROOT_MESSAGE_TOTAL),1)
 	$(CHECK) -R application -o "$(PROOF_DIR)/TrustedCompactMetadata.olean" application/TrustedCompactMetadata.lean
@@ -2006,14 +2045,12 @@ endif
 ifneq ($(filter 1,$(PRODUCTION_WIRELESS_ROOT_MARKERS) $(PRODUCTION_WIRELESS_ROOT_MESSAGE_TOTAL)),)
 	python3 wired/model_record_field_std.py "$(PROOF_DIR)/ProductionWirelessRoot.lean"
 endif
-ifeq ($(PRODUCTION_WIRELESS_ROOT_INTEGER_VALUES),1)
+ifneq ($(filter 1,$(PRODUCTION_WIRELESS_ROOT_INTEGER_VALUES) $(PRODUCTION_WIRELESS_ROOT_MESSAGE_TOTAL)),)
 	python3 application/link_field_externals.py --wired-integers "$(PROOF_DIR)/ProductionWirelessRoot.lean" application/production-integer/IntegerExternals.lean
 endif
-ifeq ($(PRODUCTION_WIRELESS_ROOT_BCD_VALUES),1)
+ifneq ($(filter 1,$(PRODUCTION_WIRELESS_ROOT_BCD_VALUES) $(PRODUCTION_WIRELESS_ROOT_MESSAGE_TOTAL)),)
 	python3 application/link_field_externals.py --wired-bcd "$(PROOF_DIR)/ProductionWirelessRoot.lean" application/production-bcd/BcdExternals.lean
 	python3 application/link_field_externals.py --real32 "$(PROOF_DIR)/ProductionWirelessRoot.lean" application/production-field/FloatExternals.lean
-endif
-ifneq ($(filter 1,$(PRODUCTION_WIRELESS_ROOT_BCD_VALUES) $(PRODUCTION_WIRELESS_ROOT_MESSAGE_TOTAL)),)
 	python3 application/model_slice_ascii.py "$(PROOF_DIR)/ProductionWirelessRoot.lean" "$$("$(AENEAS_HOME)/charon" toolchain-path)/lib/rustlib/src/rust/library/core/src"
 endif
 ifeq ($(PRODUCTION_WIRELESS_ROOT_DECRYPT),1)
@@ -2135,6 +2172,10 @@ ifeq ($(PRODUCTION_WIRELESS_ROOT_DIF),1)
 	$(CHECK) -R wireless wireless/ProductionWirelessRecordDifeErrorProof.lean
 ifeq ($(PRODUCTION_WIRELESS_ROOT_MARKERS),1)
 	python3 wireless/rebind_marker_proofs.py "$(PROOF_DIR)" $(if $(filter 1,$(PRODUCTION_WIRELESS_ROOT_INTEGER_VALUES)),--signed) $(if $(filter 1,$(PLAINTEXT_FIRST)),--plaintext-first)
+ifeq ($(PRODUCTION_WIRELESS_TYPE_C_TRAVERSAL),1)
+	$(call CHECK_TYPE_C_MODULES,ProductionWirelessRoot)
+	python3 application/project_contextual_record_run.py marker "$(PROOF_DIR)/WirelessMarkerRecordProof.lean"
+endif
 	set -e; for module in WirelessMarkerHeaderSizeProof WirelessMarkerConsumptionProof WirelessMarkerStepsProof \
 	    WirelessMarkerDifeScanProof WirelessMarkerDifMetadataProof WirelessMarkerVifProof WirelessMarkerProcessedProof \
 	    WirelessMarkerAssemblyProof WirelessMarkerRecordProof WirelessMarkerIteratorProof; do \
@@ -2145,14 +2186,19 @@ ifeq ($(PRODUCTION_WIRELESS_ROOT_INTEGER_VALUES),1)
 	python3 application/project_record_len.py vif-proof "$(PROOF_DIR)/VifOnWirelessInteger.lean"
 	python3 application/project_record_scan.py vif-proof "$(PROOF_DIR)/VifOnWirelessInteger.lean"
 	set -e; for module in PackingOnWirelessInteger WideOnWirelessInteger NarrowOnWirelessInteger FixedOnWirelessInteger \
-	    ProcessedOnWirelessInteger RelabelOnWirelessInteger PrimaryOnWirelessInteger VifOnWirelessInteger \
-	    WirelessSignedRecordScan WirelessSignedStd SignedSampleOnWireless; do \
+	    VifOnWirelessInteger WirelessSignedRecordScan WirelessSignedStd $(WIRELESS_SIGNED_SAMPLES); do \
 	    $(CHECK) -R "$(PROOF_DIR)" -o "$(PROOF_DIR)/$$module.olean" "$(PROOF_DIR)/$$module.lean"; \
 	done
+ifneq ($(PRODUCTION_WIRELESS_TYPE_C_TRAVERSAL),1)
 	$(CHECK) -R wireless -o "$(PROOF_DIR)/ProductionWirelessSignedRecordProof.olean" wireless/ProductionWirelessSignedRecordProof.lean
+endif
 ifeq ($(PRODUCTION_WIRELESS_ROOT_BCD_VALUES),1)
+ifeq ($(PRODUCTION_WIRELESS_TYPE_C_TRAVERSAL),1)
+	$(call CHECK_ROOT_BCD_FIELD,ProductionWirelessRoot,Wireless)
+else
 	$(call CHECK_ROOT_BCD,ProductionWirelessRoot,Wireless)
 	$(CHECK) -R wireless wireless/ProductionWirelessBcdRecordProof.lean
+endif
 	$(call CHECK_WIRELESS_HEADER_TOTAL)
 	$(call CHECK_ROOT_COMPLETE_RUN,ProductionWirelessRoot,Wireless,WirelessMarkerStepsProof,WirelessMarkerRecordProof,WirelessMarkerAssemblyProof)
 	sed -e 's/^import ProductionWiredFieldExtent$$/import FieldExtentOnWireless/' \
@@ -2263,9 +2309,10 @@ endif
 	    -e 's/^import WiredApplicationStrictCompatibilityProof$$/import WirelessApplicationStrictCompatibilityProof/' \
 	    application/ProductionStrictAdmission.lean > "$(PROOF_DIR)/ProductionStrictAdmission.lean"
 	$(CHECK) -R "$(PROOF_DIR)" -o "$(PROOF_DIR)/ProductionStrictAdmission.olean" "$(PROOF_DIR)/ProductionStrictAdmission.lean"
-	$(CHECK) -R wireless wireless/ProductionWirelessStrictAdmission.lean
+	$(CHECK) -R wireless -o "$(PROOF_DIR)/ProductionWirelessStrictAdmission.olean" wireless/ProductionWirelessStrictAdmission.lean
 ifeq ($(PRODUCTION_WIRELESS_PARSE_AND_TRAVERSE),1)
-	$(CHECK) -R wireless wireless/ProductionWirelessParseAndTraverseProof.lean
+	$(CHECK) -R wireless -o "$(PROOF_DIR)/ProductionWirelessParseAndTraverseProof.olean" wireless/ProductionWirelessParseAndTraverseProof.lean
+ifneq ($(PRODUCTION_WIRELESS_TYPE_C_TRAVERSAL),1)
 	sed -e 's/^import ProductionVariableFieldSyntaxProof$$/import VariableFieldSyntaxOnWireless/' application/production-field/ProductionFieldExtrasProof.lean > "$(PROOF_DIR)/FieldExtrasOnWireless.lean"
 	$(call CHECK_FORMAT_MODULE,ProductionWirelessRoot,FieldExtrasOnWireless)
 	sed -e 's/^import ProductionVariableIntegerOrderProof$$/import VariableIntegerOrderOnWireless/' \
@@ -2300,12 +2347,15 @@ ifeq ($(PRODUCTION_WIRELESS_PARSE_AND_TRAVERSE),1)
 endif
 endif
 endif
+endif
 ifeq ($(PRODUCTION_WIRELESS_ROOT_RECORDS),1)
 	$(CHECK) -R application -o "$(PROOF_DIR)/ProductionTransportPayloadProof.olean" application/ProductionTransportPayloadProof.lean
 	$(CHECK) -R wireless -o "$(PROOF_DIR)/ProductionWirelessTransportIteratorProof.olean" wireless/ProductionWirelessTransportIteratorProof.lean
+ifneq ($(PRODUCTION_WIRELESS_TYPE_C_TRAVERSAL),1)
 ifeq ($(PRODUCTION_WIRELESS_ROOT_INTEGER_VALUES),1)
 	$(CHECK) -R application -o "$(PROOF_DIR)/ProductionTransportSignedSelectionProof.olean" application/ProductionTransportSignedSelectionProof.lean
 	$(CHECK) -R wireless wireless/ProductionWirelessTransportSignedProof.lean
+endif
 endif
 endif
 endif

@@ -1,5 +1,6 @@
 import sys
 from pathlib import Path
+
 out = Path(sys.argv[1])
 options = sys.argv[2:]
 if len(options) != len(set(options)) or set(options) - {"--signed", "--plaintext-first"}:
@@ -29,7 +30,7 @@ rebind('application/ProductionMarkerRecordProof.lean','WirelessMarkerRecordProof
     ('ProductionRecordVifProof','WirelessMarkerConsumptionProof WirelessMarkerProcessedProof WirelessDifeStdProof WirelessMarkerStepsProof'),
     ('ProductionFieldExtrasProof','WirelessMarkerAssemblyProof')),(
     ('open ProductionVifMetadataPath ProductionRecordIterator ProductionMetadataIterator','open ProductionRecordIterator'),
-    ('private theorem header (split : SplitFirstLaw)', 'private theorem header (split : ProductionRecordScan.SplitLaw)'),
+    ('theorem header (split : SplitFirstLaw)', 'theorem header (split : ProductionRecordScan.SplitLaw)'),
     ('theorem marker_exact (split : SplitFirstLaw)', 'theorem marker_exact (split : ProductionRecordScan.SplitLaw)'),
     ('theorem marker_returns (split : SplitFirstLaw)', 'theorem marker_returns (split : ProductionRecordScan.SplitLaw)'),
 ))
