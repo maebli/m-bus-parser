@@ -614,9 +614,9 @@ dependencies = [
 
 [[package]]
 name = "dlms-cosem-kit"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2446b60ddbfea53c2ebf9ba734731c0de2c4d7c4e609a1e5229cb9301819ac70"
+checksum = "c9f7965f0b201492ad9159b17f1143e4cae012dafb48eae9dd2c01d44c2a434a"
 dependencies = [
  "bitflags 2.13.2",
 ]
