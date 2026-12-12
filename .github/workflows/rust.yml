@@ -11,6 +11,10 @@ on:
     branches: [main, 'oms/**']
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-library:
     runs-on: ubuntu-24.04
@@ -54,6 +58,19 @@ jobs:
         run: |
           cargo test --locked --no-default-features --features std,sml --test oms_sml
           cargo test --locked --no-default-features --features std,dlms-cosem --test oms_dlms
+      - name: Lint with Clippy
+        run: |
+          rustup component add clippy
+          cargo clippy --locked -p m-bus-parser -p m-bus-oms-rules --features m-bus-parser/std,m-bus-parser/oms-gen5 -- -D warnings
+
+  decryption-modes:
+    runs-on: ubuntu-24.04
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: thumbv7em-none-eabi
       - name: Test individual decryption modes
         run: |
           for mode in 5 7 10 13; do
@@ -62,15 +79,10 @@ jobs:
             cargo check --no-default-features --features "decryption-mode-$mode" --target thumbv7em-none-eabi
             cargo check -p m-bus-parser-cli -p m-bus-parser-wasm-pack -p pymbusparser --no-default-features --features "decryption-mode-$mode"
           done
-      - name: Lint with Clippy
-        run: |
-          rustup component add clippy
-          cargo clippy --locked -p m-bus-parser -p m-bus-oms-rules --features m-bus-parser/std,m-bus-parser/oms-gen5 -- -D warnings
 
   build-cli:
     runs-on: ubuntu-24.04
     if: github.event_name == 'push' || github.event_name == 'pull_request'
-    needs: build-library
     steps:
       - uses: actions/checkout@v7
       - name: Set up Rust
@@ -98,7 +110,6 @@ jobs:
   build-wasm:
     runs-on: ubuntu-24.04
     if: github.event_name == 'push' || github.event_name == 'pull_request'
-    needs: build-library
     steps:
       - uses: actions/checkout@v7
       - name: Set up Rust
@@ -139,7 +150,7 @@ jobs:
           cargo clippy -- -D warnings
 
   publish-library:
-    needs: build-library
+    needs: [build-library, decryption-modes]
     runs-on: ubuntu-24.04
     permissions:
       id-token: write
@@ -206,7 +217,7 @@ jobs:
           publish_crate m-bus-parser Cargo.toml
 
   publish-cli:
-    needs: build-cli
+    needs: [build-library, decryption-modes, build-cli]
     runs-on: ubuntu-24.04
     permissions:
       id-token: write
@@ -257,7 +268,7 @@ jobs:
           cargo publish
 
   publish-wasm:
-    needs: build-wasm
+    needs: [build-library, decryption-modes, build-wasm]
     runs-on: ubuntu-24.04
     permissions:
       id-token: write

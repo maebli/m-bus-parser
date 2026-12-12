@@ -14,11 +14,16 @@ on:
       - 'Cargo.lock'
       - '.github/workflows/python.yml'
   pull_request:
+    paths-ignore: ['wasm/tests/**']
     branches: [main, 'oms/**']
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
