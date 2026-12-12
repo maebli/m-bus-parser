@@ -1,12 +1,16 @@
-from pathlib import Path
 import sys
+from pathlib import Path
 
 mode, path = sys.argv[1], Path(sys.argv[2])
 source = path.read_text()
 if mode == "marker":
     anchor = "namespace ProductionMarkerRecord\n"
     import_point = source.index("\n\n")
-    source = source[:import_point] + "\nimport ProductionUnsignedContextProof" + source[import_point:]
+    source = (
+        source[:import_point]
+        + "\nimport ProductionUnsignedContextProof"
+        + source[import_point:]
+    )
     original = """  change (do
     let datum ← coding.parse_with_order (input.drop 1#usize) order
     _) ⦃ _ ⦄
@@ -23,15 +27,26 @@ if mode == "marker":
     source = source.replace(original, contextual, 1)
 elif mode == "traversal":
     imported = "import ProductionWiredFieldExtent\n"
+    if "import FieldExtentOnWireless\n" in source:
+        imported = "import FieldExtentOnWireless\n"
     signature = "(coding header).parse_with_order (data.drop size) order = ok decoded"
     extent = "ProductionIteratorClosure.result_exists (extent (coding header) (data.drop size) order)"
     if any(source.count(fragment) != 1 for fragment in (imported, signature, extent)):
         raise ValueError("Unexpected production record traversal")
-    source = source.replace(imported, imported + "import ProductionContextualFieldExtent\n", 1)
-    source = source.replace(signature,
-        "raw.proof_parse_contextual_field (coding header) (data.drop size) order = ok decoded", 1)
-    source = source.replace(extent, """ProductionIteratorClosure.result_exists
-      (ProductionContextualFieldExtent.exact (coding header) (extent (coding header)) raw (data.drop size) order)""", 1)
+    source = source.replace(
+        imported, imported + "import ProductionContextualFieldExtent\n", 1
+    )
+    source = source.replace(
+        signature,
+        "raw.proof_parse_contextual_field (coding header) (data.drop size) order = ok decoded",
+        1,
+    )
+    source = source.replace(
+        extent,
+        """ProductionIteratorClosure.result_exists
+      (ProductionContextualFieldExtent.exact (coding header) (extent (coding header)) raw (data.drop size) order)""",
+        1,
+    )
 else:
     raise ValueError("Expected marker or traversal")
 path.write_text(source)
