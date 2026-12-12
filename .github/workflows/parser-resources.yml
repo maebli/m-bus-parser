@@ -11,7 +11,7 @@ concurrency:
   # Publishing reads, updates and re-uploads a single history file, so runs on
   # the same ref must queue rather than overlap.
   group: parser-resources-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   BENCH_HISTORY_TAG: bench-history
@@ -38,7 +38,7 @@ jobs:
       - name: OMS CI membership and direction
         run: make -C verification site-ci-rules LEAN=lean
 
-  measure:
+  parser-benchmarks:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -47,14 +47,6 @@ jobs:
       CARGO_TERM_COLOR: never
     steps:
       - uses: actions/checkout@v7
-      - name: Remove email addresses from benchmark metadata
-        shell: bash
-        run: |
-          # github-action-benchmark serializes head_commit into its output and logs.
-          sanitized_event="${RUNNER_TEMP}/github-event-sanitized.json"
-          jq 'walk(if type == "object" then del(.email) else . end)' \
-            "$GITHUB_EVENT_PATH" > "$sanitized_event"
-          cp "$sanitized_event" "$GITHUB_EVENT_PATH"
       - name: Install pinned Rust toolchain
         uses: dtolnay/rust-toolchain@nightly
         with:
@@ -73,6 +65,39 @@ jobs:
         run: python3 benches/parser-resources/measure.py --output parser-resources.json
       - name: Compare speed and size optimization
         run: python3 benches/parser-resources/compare.py --output optimization-comparison.json
+      - name: Measure decode speed
+        run: |
+          set -o pipefail
+          cargo +nightly-2026-05-16 bench --locked --bench bench -- \
+            parse_full_frame_eager --exact --noplot --discard-baseline \
+            --output-format bencher \
+            --sample-size 50 --warm-up-time 1 --measurement-time 3 \
+            --nresamples 10000 2>&1 | tee decode-speed.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: parser-metrics
+          path: |
+            parser-resources.json
+            decode-speed.txt
+            optimization-comparison.json
+          if-no-files-found: error
+          retention-days: 7
+
+  corpus-benchmarks:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      PARSER_RESOURCES_TOOLCHAIN: nightly-2026-05-16
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          toolchain: nightly-2026-05-16
+          components: llvm-tools-preview
+          targets: thumbv7em-none-eabi
       - name: Install embedded comparison tools
         shell: bash
         run: |
@@ -89,14 +114,38 @@ jobs:
         run: python3 benches/measure-corpus.py --output corpus-benchmarks.json --details corpus-benchmarks-details.json --instructions instruction-counts.json
       - name: Check measured corpus charts
         run: BENCH_CORPUS_JSON=corpus-benchmarks.json node --test .github/scripts/test-bench-charts.cjs
-      - name: Measure decode speed
+      - uses: actions/upload-artifact@v7
+        with:
+          name: corpus-metrics
+          path: |
+            corpus-benchmarks.json
+            corpus-benchmarks-details.json
+            instruction-counts.json
+            target/instruction-counts/*.callgrind
+          if-no-files-found: error
+          retention-days: 7
+
+  measure:
+    needs: [parser-benchmarks, corpus-benchmarks]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: parser-metrics
+      - uses: actions/download-artifact@v8
+        with:
+          name: corpus-metrics
+      - name: Remove email addresses from benchmark metadata
+        shell: bash
         run: |
-          set -o pipefail
-          cargo +nightly-2026-05-16 bench --locked --bench bench -- \
-            parse_full_frame_eager --exact --noplot --discard-baseline \
-            --output-format bencher \
-            --sample-size 50 --warm-up-time 1 --measurement-time 3 \
-            --nresamples 10000 2>&1 | tee decode-speed.txt
+          # github-action-benchmark serializes head_commit into its output and logs.
+          sanitized_event="${RUNNER_TEMP}/github-event-sanitized.json"
+          jq 'walk(if type == "object" then del(.email) else . end)' \
+            "$GITHUB_EVENT_PATH" > "$sanitized_event"
+          cp "$sanitized_event" "$GITHUB_EVENT_PATH"
       - name: Restore benchmark history
         shell: bash
         env:
